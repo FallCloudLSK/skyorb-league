@@ -23,6 +23,7 @@ function factionButton(id: FactionId | 'random', small: boolean, onPick: () => v
     b.innerHTML = small
       ? `<b>${f.name}</b>`
       : `<b>${f.name}</b><span class="skill">技能：${f.skillName}</span><span class="desc">${f.skillDesc}</span>
+         <span class="skill">特性：${f.passive}</span><span class="desc">${f.passiveDesc}</span>
          <span class="stats">速 ${s.speed}　加 ${s.accel}　機 ${s.agility}<br>穩 ${s.stability}　撞 ${s.push}　能 ${s.energy}</span>`;
   }
   b.addEventListener('click', onPick);

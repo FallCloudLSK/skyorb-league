@@ -20,6 +20,8 @@ export interface Faction {
   skillName: string;
   skillDesc: string;
   repairTime: number; // seconds on the repair floor after a fall
+  passive: string; // faction trait tied to the attack/defence moves
+  passiveDesc: string;
 }
 
 export const FACTIONS: Record<FactionId, Faction> = {
@@ -27,21 +29,25 @@ export const FACTIONS: Record<FactionId, Faction> = {
     id: 'cat', name: '橘喵族', short: '橘喵', color: 0xff8a2a, css: '#ff8a2a', fur: 0xf29a4a,
     stats: { speed: 5, accel: 4, agility: 4, stability: 8, push: 8, energy: 5 },
     skillName: '胖貓壓頂', skillDesc: '短暫變得超重：不會失衡、撞擊力大增', repairTime: 5,
+    passive: '重砲蓄力', passiveDesc: '蓄力更快、蓄力衝刺威力 +25%',
   },
   bird: {
     id: 'bird', name: '翠鳥族', short: '翠鳥', color: 0x19c37d, css: '#19c37d', fur: 0x2aa9c9,
-    stats: { speed: 8, accel: 7, agility: 6, stability: 4, push: 3, energy: 5 },
+    stats: { speed: 8, accel: 7, agility: 6, stability: 5, push: 4, energy: 5 },
     skillName: '順風氣流', skillDesc: '自己與附近隊友短暫加速', repairTime: 5,
+    passive: '輕羽側閃', passiveDesc: '側閃冷卻減半、閃避時間更長',
   },
   shiba: {
     id: 'shiba', name: '赤柴族', short: '赤柴', color: 0xe8413a, css: '#e8413a', fur: 0xd9783d,
     stats: { speed: 7, accel: 7, agility: 8, stability: 4, push: 5, energy: 5 },
     skillName: '柴步瞬移', skillDesc: '朝前方瞬間移動一段距離', repairTime: 4,
+    passive: '柴步連段', passiveDesc: '側閃後 0.7 秒內衝刺速度 +30%',
   },
   hamster: {
     id: 'hamster', name: '金鼠族', short: '金鼠', color: 0xf2c230, css: '#f2c230', fur: 0xe9b874,
     stats: { speed: 5, accel: 5, agility: 6, stability: 5, push: 4, energy: 7 },
     skillName: '維修小無人機', skillDesc: '回復自己與附近隊友的平衡值', repairTime: 5,
+    passive: '長效護門', passiveDesc: '護衛可在禁區停留 7 秒（其他族 5 秒）',
   },
 };
 
@@ -70,8 +76,12 @@ export const DIFFICULTY: Record<Difficulty, { label: string; speed: number; aim:
   hard: { label: '困難', speed: 1.0, aim: 1.0 },
 };
 
-export type Tactic = 'attack' | 'balanced' | 'defend';
-export const TACTIC_LABEL: Record<Tactic, string> = { attack: '全力進攻', balanced: '平衡', defend: '死守球門' };
+export type Tactic = 'attack' | 'balanced' | 'defend' | 'press';
+export const TACTICS: Tactic[] = ['attack', 'balanced', 'defend', 'press'];
+export const TACTIC_LABEL: Record<Tactic, string> = { attack: '全力進攻', balanced: '平衡', defend: '輪換死守', press: '前場夾擊' };
+
+/** Goal crease: the box in front of each ring where guards are braced, for a limited time. */
+export const CREASE = { depth: 3.2, radius: ARENA.ringR + 1, regen: 0.8, reenter: 2 };
 
 /** striker = player only flies the striker; team = player can switch between all three. */
 export type ControlMode = 'striker' | 'team';

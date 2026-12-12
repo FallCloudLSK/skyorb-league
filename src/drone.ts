@@ -12,9 +12,12 @@ export interface Control {
   skill: boolean;
   ult: boolean;
   dashDir: THREE.Vector3 | null; // homing dash direction, overrides dir for the dash impulse
+  hold: boolean; // dash button held: charging a power dash (蓄力衝刺)
+  dashPower: number; // 0 = normal dash, up to 1 = fully charged
+  side: boolean; // sidestep (側閃) along dir instead of dashing
 }
 
-export const emptyControl = (): Control => ({ dir: new THREE.Vector3(), up: 0, holdAlt: true, dash: false, skill: false, ult: false, dashDir: null });
+export const emptyControl = (): Control => ({ dir: new THREE.Vector3(), up: 0, holdAlt: true, dash: false, skill: false, ult: false, dashDir: null, hold: false, dashPower: 0, side: false });
 
 const toon = (color: number) => new THREE.MeshToonMaterial({ color });
 
@@ -47,6 +50,19 @@ export class Drone {
   ult = 0; // ultimate energy 0..100
   ultUses = 2; // per half
   ultTime = 0; // active ultimate timer
+  charge = 0; // 0..1 while the dash button is held
+  charging = false;
+  power = 0; // power-dash timer
+  powerLevel = 0; // charge used for the current power dash
+  sideCd = 0;
+  dodge = 0; // sidestep window: shrugs off most knocks
+  sinceSide = 99;
+  creaseFuel = 5; // seconds a guard may spend in its own goal crease
+  creaseLock = false; // ran out: the crease shuts it out until refilled
+  plan = ''; // AI attack plan
+  planSide = 1;
+  planT = 0;
+  smooth = new THREE.Vector3(); // AI keeper's lagged read of the striker
   tumble = new THREE.Vector3();
   controlled = false;
   ai = emptyControl();
@@ -108,9 +124,12 @@ export class Drone {
   get maxSpeed() { return (7 + this.stats.speed * 1.1) * (this.boost > 0 ? 1.45 : 1); }
   get accelRate() { return (10 + this.stats.accel * 2.4) * (this.boost > 0 ? 1.35 : 1); }
   get drag() { return 0.9 + this.stats.agility * 0.12; }
-  get mass() { return (0.8 + this.stats.push * 0.1) * Math.max(this.heavy > 0 ? 1.4 : 1, this.shooting ? 1.4 : 1) * (this.braced ? 2.2 : 1); }
+  get mass() { return (0.8 + this.stats.push * 0.1) * Math.max(this.heavy > 0 ? 1.4 : 1, this.shooting ? 1.4 : 1) * (this.braced ? 3 : 1) * (this.power > 0 ? 1 + this.powerLevel * 0.6 : 1); }
   get imbalanceMul() { return 1.45 - this.stats.stability * 0.09; }
   get dashCooldown() { return this.faction.id === 'shiba' && this.ultTime > 0 ? 0.5 : 1.6; }
+  get sideCooldown() { return this.faction.id === 'bird' ? 0.65 : 1.2; }
+  get chargeTime() { return this.faction.id === 'cat' ? 0.6 : 0.85; }
+  get creaseMax() { return this.faction.id === 'hamster' ? 7 : 5; }
   get skillCooldown() { return 9 * (1.3 - this.stats.energy * 0.06); }
   get name() { return `${this.faction.short}${this.role === 'striker' ? '射手' : '護衛' + this.slot}`; }
 
@@ -118,7 +137,8 @@ export class Drone {
 
   addImbalance(amount: number) {
     if (this.fallen || this.invuln > 0 || amount <= 0) return;
-    this.balance = Math.min(MAX_BALANCE, this.balance + amount * this.imbalanceMul * (this.heavy > 0 ? 0.35 : 1) * (this.braced ? 0.4 : 1) * (this.shooting ? 0.5 : 1));
+    this.balance = Math.min(MAX_BALANCE, this.balance + amount * this.imbalanceMul * (this.heavy > 0 ? 0.35 : 1) * (this.braced ? 0.4 : 1) * (this.shooting ? 0.5 : 1)
+      * (this.dodge > 0 ? 0.15 : 1) * (this.charging ? 1.3 : 1));
     if (this.faction.id === 'cat' && this.ultTime > 0) this.balance = Math.min(this.balance, MAX_BALANCE - 5); // 九命貓魂
     this.sinceHit = 0;
   }
@@ -126,6 +146,8 @@ export class Drone {
   resetFull() {
     this.balance = 0; this.fallen = false; this.repair = 0; this.invuln = 0;
     this.dashCd = 0; this.dashTime = 0; this.skillCd = 0; this.boost = 0; this.heavy = 0;
+    this.charge = 0; this.charging = false; this.power = 0; this.sideCd = 0; this.dodge = 0;
+    this.creaseFuel = this.creaseMax; this.creaseLock = false;
     this.vel.set(0, 0, 0); this.sinceHit = 99;
     this.body.rotation.set(0, 0, 0);
   }
@@ -152,7 +174,9 @@ export class Drone {
       // flicker when invulnerable, pulse with imbalance
       const m = this.shell.material as THREE.MeshStandardMaterial;
       m.opacity = this.invuln > 0 ? (Math.sin(t * 30) > 0 ? 0.35 : 0.08) : 0.16 + (this.balance / MAX_BALANCE) * 0.25;
-      m.emissiveIntensity = 0.3 + (this.balance / MAX_BALANCE) * 0.9 + (this.boost > 0 ? 0.6 : 0) + (this.ultTime > 0 ? 0.9 : 0);
+      m.emissiveIntensity = 0.3 + (this.balance / MAX_BALANCE) * 0.9 + (this.boost > 0 ? 0.6 : 0) + (this.ultTime > 0 ? 0.9 : 0)
+        + (this.charging ? this.charge * (1.2 + Math.sin(t * 25) * 0.4) : 0) + (this.power > 0 ? 1.2 : 0);
+      if (this.dodge > 0) m.opacity = 0.05;
     } else {
       this.body.rotation.x += this.tumble.x * dt;
       this.body.rotation.z += this.tumble.z * dt;
@@ -162,7 +186,7 @@ export class Drone {
     this.strikerMark.rotation.y += dt * 2;
     this.playerMark.position.y = DRONE_R + (this.role === 'striker' ? 1.3 : 0.6) + Math.sin(t * 5) * 0.06;
     if (this.halo) { this.halo.visible = flying; this.halo.rotation.y += dt; }
-    const fat = this.heavy > 0 ? 1.3 : 1;
+    const fat = (this.heavy > 0 ? 1.3 : 1) * (this.charging ? 1 - this.charge * 0.1 : 1);
     this.group.scale.setScalar(THREE.MathUtils.lerp(this.group.scale.x, fat, Math.min(1, dt * 10)));
   }
 
@@ -265,6 +289,10 @@ export function integrate(d: Drone, c: Control, dt: number, speedMul: number) {
   d.boost = Math.max(0, d.boost - dt);
   d.heavy = Math.max(0, d.heavy - dt);
   d.ultTime = Math.max(0, d.ultTime - dt);
+  d.power = Math.max(0, d.power - dt);
+  d.sideCd = Math.max(0, d.sideCd - dt);
+  d.dodge = Math.max(0, d.dodge - dt);
+  d.sinceSide += dt;
   if (d.ultTime > 0 && d.faction.id === 'shiba') d.boost = Math.max(d.boost, 0.1);
   d.sinceHit += dt;
 
@@ -291,16 +319,25 @@ export function integrate(d: Drone, c: Control, dt: number, speedMul: number) {
   const k = Math.exp(-d.drag * dt * (c.dir.lengthSq() < 0.01 ? 1.6 : 0.6));
   d.vel.x *= k; d.vel.z *= k;
   d.vel.y *= Math.exp(-dt * 1.2);
-  const cap = d.maxSpeed * speedMul * (d.dashTime > 0 ? 1.9 : 1);
+  const cap = d.maxSpeed * speedMul * (d.dashTime > 0 ? 1.9 + d.powerLevel * (d.power > 0 ? 0.6 : 0) : 1) * (d.charging ? 0.5 : 1);
   const hs = Math.hypot(d.vel.x, d.vel.z);
   if (hs > cap) { const s = cap / hs; d.vel.x *= s; d.vel.z *= s; }
   const vcap = 9 * speedMul;
   d.vel.y = THREE.MathUtils.clamp(d.vel.y, -vcap, vcap);
 
-  if (c.dash && d.dashCd <= 0) {
+  if (c.side && d.sideCd <= 0 && c.dir.lengthSq() > 0.01) {
+    // 側閃: a quick hop sideways that shrugs off knocks; its own cooldown, so a feint can lead into a dash
+    const dir = c.dir.clone().setY(0).normalize();
+    const along = d.vel.x * dir.x + d.vel.z * dir.z;
+    d.vel.addScaledVector(dir, 11 - Math.min(0, along));
+    d.sideCd = d.sideCooldown; d.dodge = d.faction.id === 'bird' ? 0.45 : 0.35; d.sinceSide = 0;
+  } else if (c.dash && d.dashCd <= 0) {
     const dir = c.dashDir ? c.dashDir.clone() : c.dir.lengthSq() > 0.01 ? c.dir.clone().setY(0).normalize() : d.facing();
-    d.vel.addScaledVector(dir, 13);
-    d.dashCd = d.dashCooldown; d.dashTime = 0.4;
+    const p = THREE.MathUtils.clamp(c.dashPower, 0, 1) * (d.faction.id === 'cat' ? 1.25 : 1);
+    const combo = d.faction.id === 'shiba' && d.sinceSide < 0.7 ? 1.3 : 1; // 赤柴: sidestep into dash
+    d.vel.addScaledVector(dir, 13 * (1 + p * 0.7) * combo);
+    d.dashCd = d.dashCooldown; d.dashTime = 0.4 + p * 0.35;
+    d.powerLevel = p; d.power = p > 0 ? d.dashTime : 0;
   }
   d.pos.addScaledVector(d.vel, dt);
 }

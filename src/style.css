@@ -190,3 +190,20 @@ select { font: inherit; padding: 4px 8px; border-radius: 8px; margin-left: 6px; 
   .row { margin: 6px 0; gap: 10px; font-size: 14px; }
   .panel button:not(.faction) { padding: 7px; margin-top: 4px; }
 }
+
+/* ---------- v0.4: charge, sidestep, crease timers, enemy tactic ---------- */
+#foe-tactic { color: #ffd1a6; }
+.act .charge { position: absolute; inset: 0; z-index: 1; border-radius: inherit;
+  background: linear-gradient(to right, color-mix(in srgb, var(--c, #ffd166) 75%, white) var(--ch, 0%), transparent var(--ch, 0%)); }
+#btn-dash.charging { border-color: #fff; box-shadow: 0 0 12px var(--c, #ffd166); }
+#btn-dash.full { animation: glow .25s ease-in-out infinite alternate; }
+.act .pip { position: absolute; z-index: 3; top: 3px; right: 10px; font-style: normal; font-size: 10px; font-weight: 800;
+  padding: 1px 5px; border-radius: 8px; background: #5fd86a; color: #14203a; text-shadow: none; }
+.act .pip.off { background: rgba(255,255,255,.25); color: rgba(255,255,255,.6); }
+#toast { position: absolute; top: calc(var(--t) + 62px); left: 50%; transform: translateX(-50%); padding: 3px 12px; border-radius: 12px;
+  background: rgba(20,24,60,.7); font-size: 13px; font-weight: 700; white-space: nowrap; animation: pop .3s ease-out; }
+.crease { position: absolute; transform: translate(-50%, -100%); width: 54px; text-align: center; font-size: 10px; font-weight: 800; }
+.crease i { display: block; height: 5px; border-radius: 3px; background: linear-gradient(to right, var(--c) var(--f, 100%), rgba(0,0,0,.35) var(--f, 100%)); }
+.crease.low i { --c: #ff9f2e !important; }
+.crease.lock i { --c: #ff4b4b !important; }
+.crease.lock span { color: #ff8080; }

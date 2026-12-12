@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ARENA, MAX_BALANCE, Tactic, TACTIC_LABEL, ULT_NAME } from './config';
+import { ARENA, CREASE, MAX_BALANCE, Tactic, TACTIC_LABEL, ULT_NAME } from './config';
 import type { Drone } from './drone';
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -14,6 +14,7 @@ function setStability(bar: HTMLElement, d: Drone) {
 export class Hud {
   private cards = new Map<Drone, { bar: HTMLElement; status: HTMLElement; el: HTMLElement }>();
   private bannerTimer = 0;
+  private toastTimer = 0;
   private mini = $('minimap') as HTMLCanvasElement;
   private miniCtx = this.mini.getContext('2d')!;
   private v = new THREE.Vector3();
@@ -45,11 +46,17 @@ export class Hud {
     $('actions').style.setProperty('--c', a[0].faction.css);
     $('mk-own').style.setProperty('--c', a[0].faction.css);
     $('mk-foe').style.setProperty('--c', b[0].faction.css);
+    $('crease-a').style.setProperty('--c', a[0].faction.css);
+    $('crease-b').style.setProperty('--c', b[0].faction.css);
+    $('toast').classList.add('hidden');
   }
 
   update(dt: number, p: {
-    score: number[]; clock: number; half: number; golden: boolean; controlled: Drone; tactic: Tactic; drones: Drone[]; tracking: boolean;
+    score: number[]; clock: number; half: number; golden: boolean; controlled: Drone; tactic: Tactic; foeTactic: Tactic;
+    drones: Drone[]; tracking: boolean; chargeHint: number;
   }) {
+    $('foe-tactic').textContent = `· 敵 ${TACTIC_LABEL[p.foeTactic]}`;
+    if (this.toastTimer > 0) { this.toastTimer -= dt; if (this.toastTimer <= 0) $('toast').classList.add('hidden'); }
     $('btn-track').classList.toggle('on', p.tracking);
     $('score').textContent = `${p.score[0]} : ${p.score[1]}`;
     const t = Math.max(0, Math.ceil(p.clock));
@@ -67,6 +74,12 @@ export class Hud {
     $('me-name').textContent = me.name;
     setStability($('me-bal'), me);
     this.cooldown('btn-dash', me.dashCd, me.dashCooldown, me.fallen);
+    const dash = $('btn-dash');
+    dash.style.setProperty('--ch', `${p.chargeHint * 100}%`);
+    dash.classList.toggle('charging', p.chargeHint > 0);
+    dash.classList.toggle('full', p.chargeHint >= 1);
+    $('dash-label').textContent = p.chargeHint > 0 ? '蓄力' : '衝刺';
+    $('side-pip').classList.toggle('off', me.sideCd > 0 || me.fallen);
     this.cooldown('btn-skill', me.skillCd, me.skillCooldown, me.fallen);
     $('skill-name').textContent = me.faction.skillName;
     // ultimate: energy ring fills clockwise, small number = uses left, padlock at 0
@@ -95,6 +108,33 @@ export class Hud {
     btn.classList.toggle('disabled', disabled);
     const sec = btn.querySelector('.sec');
     if (sec) sec.textContent = frac > 0 ? left.toFixed(left < 1 ? 1 : 0) : '';
+  }
+
+  toast(text: string, seconds = 2.5) {
+    const el = $('toast');
+    el.textContent = text;
+    el.classList.remove('hidden');
+    el.style.animation = 'none'; void el.offsetWidth; el.style.animation = '';
+    this.toastTimer = seconds;
+  }
+
+  /** Crease-time bar floating above each goal ring: how long its keeper can stay braced. */
+  creaseMeters(cam: THREE.Camera, a: Drone[], b: Drone[]) {
+    for (const [id, team, gx] of [['crease-a', a, -ARENA.goalX], ['crease-b', b, ARENA.goalX]] as const) {
+      const el = $(id);
+      const g = team.filter((d) => d.role === 'guard' && !d.fallen)
+        .sort((x, y) => Math.abs(x.pos.x - gx) - Math.abs(y.pos.x - gx))[0];
+      const v = this.v.set(gx, ARENA.goalY + ARENA.ringR + 1.3, 0).project(cam);
+      const near = g && Math.abs(g.pos.x - gx) < CREASE.depth + 3;
+      if (!near || v.z > 1 || Math.abs(v.x) > 1 || Math.abs(v.y) > 1) { el.style.display = 'none'; continue; }
+      el.style.display = '';
+      el.style.left = `${((v.x + 1) / 2) * innerWidth}px`;
+      el.style.top = `${((1 - v.y) / 2) * innerHeight}px`;
+      el.style.setProperty('--f', `${(g.creaseFuel / g.creaseMax) * 100}%`);
+      el.classList.toggle('lock', g.creaseLock);
+      el.classList.toggle('low', !g.creaseLock && g.creaseFuel < 1.5);
+      (el.querySelector('span') as HTMLElement).textContent = g.creaseLock ? '超時' : g.braced ? `守門 ${g.creaseFuel.toFixed(1)}` : '';
+    }
   }
 
   banner(text: string, sub = '', seconds = 1.6) {
