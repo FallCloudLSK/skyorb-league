@@ -10,9 +10,11 @@ export interface Control {
   holdAlt: boolean; // true = no vertical input, hover in place
   dash: boolean;
   skill: boolean;
+  ult: boolean;
+  dashDir: THREE.Vector3 | null; // homing dash direction, overrides dir for the dash impulse
 }
 
-export const emptyControl = (): Control => ({ dir: new THREE.Vector3(), up: 0, holdAlt: true, dash: false, skill: false });
+export const emptyControl = (): Control => ({ dir: new THREE.Vector3(), up: 0, holdAlt: true, dash: false, skill: false, ult: false, dashDir: null });
 
 const toon = (color: number) => new THREE.MeshToonMaterial({ color });
 
@@ -41,6 +43,10 @@ export class Drone {
   boost = 0;
   heavy = 0; // 胖貓壓頂 timer
   braced = false; // guarding right in front of our own ring
+  shooting = false; // striker dashing at the enemy ring: super armour
+  ult = 0; // ultimate energy 0..100
+  ultUses = 2; // per half
+  ultTime = 0; // active ultimate timer
   tumble = new THREE.Vector3();
   controlled = false;
   ai = emptyControl();
@@ -102,8 +108,9 @@ export class Drone {
   get maxSpeed() { return (7 + this.stats.speed * 1.1) * (this.boost > 0 ? 1.45 : 1); }
   get accelRate() { return (10 + this.stats.accel * 2.4) * (this.boost > 0 ? 1.35 : 1); }
   get drag() { return 0.9 + this.stats.agility * 0.12; }
-  get mass() { return (0.8 + this.stats.push * 0.1) * (this.heavy > 0 ? 1.6 : 1) * (this.braced ? 2.5 : 1); }
+  get mass() { return (0.8 + this.stats.push * 0.1) * Math.max(this.heavy > 0 ? 1.4 : 1, this.shooting ? 1.4 : 1) * (this.braced ? 2.2 : 1); }
   get imbalanceMul() { return 1.45 - this.stats.stability * 0.09; }
+  get dashCooldown() { return this.faction.id === 'shiba' && this.ultTime > 0 ? 0.5 : 1.6; }
   get skillCooldown() { return 9 * (1.3 - this.stats.energy * 0.06); }
   get name() { return `${this.faction.short}${this.role === 'striker' ? '射手' : '護衛' + this.slot}`; }
 
@@ -111,7 +118,8 @@ export class Drone {
 
   addImbalance(amount: number) {
     if (this.fallen || this.invuln > 0 || amount <= 0) return;
-    this.balance = Math.min(MAX_BALANCE, this.balance + amount * this.imbalanceMul * (this.heavy > 0 ? 0.35 : 1) * (this.braced ? 0.4 : 1));
+    this.balance = Math.min(MAX_BALANCE, this.balance + amount * this.imbalanceMul * (this.heavy > 0 ? 0.35 : 1) * (this.braced ? 0.4 : 1) * (this.shooting ? 0.5 : 1));
+    if (this.faction.id === 'cat' && this.ultTime > 0) this.balance = Math.min(this.balance, MAX_BALANCE - 5); // 九命貓魂
     this.sinceHit = 0;
   }
 
@@ -144,7 +152,7 @@ export class Drone {
       // flicker when invulnerable, pulse with imbalance
       const m = this.shell.material as THREE.MeshStandardMaterial;
       m.opacity = this.invuln > 0 ? (Math.sin(t * 30) > 0 ? 0.35 : 0.08) : 0.16 + (this.balance / MAX_BALANCE) * 0.25;
-      m.emissiveIntensity = 0.3 + (this.balance / MAX_BALANCE) * 0.9 + (this.boost > 0 ? 0.6 : 0);
+      m.emissiveIntensity = 0.3 + (this.balance / MAX_BALANCE) * 0.9 + (this.boost > 0 ? 0.6 : 0) + (this.ultTime > 0 ? 0.9 : 0);
     } else {
       this.body.rotation.x += this.tumble.x * dt;
       this.body.rotation.z += this.tumble.z * dt;
@@ -256,6 +264,8 @@ export function integrate(d: Drone, c: Control, dt: number, speedMul: number) {
   d.skillCd = Math.max(0, d.skillCd - dt);
   d.boost = Math.max(0, d.boost - dt);
   d.heavy = Math.max(0, d.heavy - dt);
+  d.ultTime = Math.max(0, d.ultTime - dt);
+  if (d.ultTime > 0 && d.faction.id === 'shiba') d.boost = Math.max(d.boost, 0.1);
   d.sinceHit += dt;
 
   if (d.fallen) {
@@ -288,9 +298,9 @@ export function integrate(d: Drone, c: Control, dt: number, speedMul: number) {
   d.vel.y = THREE.MathUtils.clamp(d.vel.y, -vcap, vcap);
 
   if (c.dash && d.dashCd <= 0) {
-    const dir = c.dir.lengthSq() > 0.01 ? c.dir.clone().setY(0).normalize() : d.facing();
+    const dir = c.dashDir ? c.dashDir.clone() : c.dir.lengthSq() > 0.01 ? c.dir.clone().setY(0).normalize() : d.facing();
     d.vel.addScaledVector(dir, 13);
-    d.dashCd = 1.6; d.dashTime = 0.4;
+    d.dashCd = d.dashCooldown; d.dashTime = 0.4;
   }
   d.pos.addScaledVector(d.vel, dt);
 }

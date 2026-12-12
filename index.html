@@ -13,11 +13,15 @@
 
   <!-- in-match HUD -->
   <div id="hud" class="hidden">
-    <div id="scoreboard">
-      <span id="name-a" class="tname"></span>
-      <span id="score">0 : 0</span>
-      <span id="name-b" class="tname"></span>
-      <div id="clockline"><span id="half">上半場</span> <span id="clock">3:00</span></div>
+    <div id="topbar">
+      <button id="btn-pause" class="round" aria-label="暫停">II</button>
+      <div id="scoreboard">
+        <span id="name-a" class="tname"></span>
+        <span id="score">0 : 0</span>
+        <span id="name-b" class="tname"></span>
+        <div id="clockline"><span id="half">上半場</span> <span id="clock">2:00</span></div>
+      </div>
+      <button id="btn-track" class="round" aria-label="追蹤視角">追蹤</button>
     </div>
     <div id="team-a" class="team left"></div>
     <div id="team-b" class="team right"></div>
@@ -25,28 +29,24 @@
     <div id="me">
       <div id="me-name"></div>
       <div class="bar big"><i id="me-bal"></i></div>
-      <div id="cds">
-        <span id="cd-dash" class="cd">衝刺 <kbd>F</kbd></span>
-        <span id="cd-skill" class="cd"><span id="skill-name"></span> <kbd>Q</kbd></span>
-        <span class="cd ready">戰術：<b id="tactic-label"></b> <kbd>T</kbd></span>
-      </div>
     </div>
     <div id="banner" class="hidden"><div id="banner-text"></div><div id="banner-sub"></div></div>
     <div id="mk-own" class="marker"><span class="arr">➤</span><b>★ 我方射手</b></div>
     <div id="mk-foe" class="marker foe"><span class="arr">➤</span><b>★ 敵方射手</b></div>
-    <button id="btn-pause" aria-label="暫停">II</button>
-    <button id="btn-track" aria-label="追蹤視角">追蹤</button>
 
-    <div id="touch">
-      <div id="joy"><div id="joy-knob"></div></div>
-      <div id="tbuttons">
-        <button id="btn-tactic" class="small span2">戰術</button>
-        <button id="btn-striker" class="small team-only">射手</button>
-        <button id="btn-guard" class="small team-only">護衛</button>
-        <button id="btn-up">▲</button>
-        <button id="btn-skill">技能</button>
-        <button id="btn-down">▼</button>
-        <button id="btn-dash">衝刺</button>
+    <div id="joy" class="touch-ui"><div id="joy-knob"></div></div>
+    <div id="actions">
+      <div id="pills">
+        <button id="btn-tactic" class="pill">戰術 <b id="tactic-label"></b> <kbd>T</kbd></button>
+        <button id="btn-striker" class="pill team-only">射手 <kbd>E</kbd></button>
+        <button id="btn-guard" class="pill team-only">護衛 <kbd>Tab</kbd></button>
+      </div>
+      <div id="pad">
+        <button id="btn-up" class="act alt touch-ui">▲</button>
+        <div class="ring" id="ring-skill"><button id="btn-skill" class="act"><span class="lbl" id="skill-name"></span><i class="cd"></i><span class="sec"></span><kbd>Q</kbd></button></div>
+        <div class="ring energy" id="ring-ult"><button id="btn-ult" class="act"><span class="lbl" id="ult-name">大絕</span><i class="cd"></i><em class="count" id="ult-count">2</em><svg class="lock" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zm2 0h6V7a3 3 0 0 0-6 0z" fill="currentColor"/></svg><kbd>R</kbd></button></div>
+        <button id="btn-down" class="act alt touch-ui">▼</button>
+        <div class="ring wide" id="ring-dash"><button id="btn-dash" class="act"><span class="lbl">衝刺</span><i class="cd"></i><kbd>F</kbd></button></div>
       </div>
     </div>
   </div>
@@ -71,19 +71,22 @@
         </label>
       </div>
       <div class="row">
-        <label class="check"><input type="checkbox" id="assist" checked /> 自動高度輔助</label>
+        <label class="check"><input type="checkbox" id="assist" checked /> 射門輔助</label>
         <label class="check"><input type="checkbox" id="tracking" checked /> 追蹤視角</label>
         <label class="check touch-only"><input type="checkbox" id="gyro" /> 陀螺儀轉視角</label>
       </div>
       <p id="gyro-note" class="note hidden"></p>
       <button id="start" class="primary">開始比賽</button>
+      <button id="fullscreen" class="touch-only-block">全螢幕遊玩（隱藏網址列）</button>
       <details class="help">
         <summary>操作說明與規則</summary>
         <ul>
           <li><b>規則</b>：只有頭上有 ★ 的射手機從正面穿過對方球門環才得分。其他機體負責撞擊、阻擋。</li>
           <li><b>失衡</b>：被撞會累積失衡條，滿了就跌落到地面維修，數秒後重新起飛。中場休息全隊完全修復。</li>
-          <li><b>電腦</b>：WASD 移動、空白鍵上升、Shift 下降、←→ 或拖曳滑鼠轉視角、F 或點擊左鍵衝刺、Q 技能、E 切到射手、Tab 在兩個護衛間切換、V 開關追蹤視角、T 或 1/2/3 切換戰術、Esc 暫停。</li>
+          <li><b>電腦</b>：WASD 移動、空白鍵上升、Shift 下降、←→ 或拖曳滑鼠轉視角、F 或點擊左鍵衝刺、Q 技能、R 大絕、E 切到射手、Tab 在兩個護衛間切換、V 開關追蹤視角、T 或 1/2/3 切換戰術、Esc 暫停。</li>
           <li><b>手機</b>：左下搖桿移動、右側 ▲▼ 升降、衝刺與技能按鈕、「射手」「護衛」切換，拖曳畫面空白處轉視角，可開啟陀螺儀。請橫向持機。</li>
+          <li><b>射門輔助</b>：射手朝對方球門飛時，自動對準球門高度與中心線；在球門前衝刺會直接朝球門中心「射門衝刺」，衝刺中不容易被撞歪。護衛衝刺時會自動追向鎖定的敵機。</li>
+          <li><b>大絕</b>：外框能量繞滿一圈即可施放，每半場最多 2 次。</li>
           <li><b>追蹤視角</b>：射手的鏡頭自動對準敵方球門，護衛自動對準敵方射手，搖桿往前就是朝目標飛。拖曳畫面可暫時偏移，放開後回正。</li>
           <li><b>只控制射手</b>：你只操控射手，護衛由 AI 負責；射手跌落時鏡頭停在復活點等待。</li>
         </ul>
@@ -95,6 +98,7 @@
     <div class="panel narrow">
       <h2>暫停</h2>
       <button id="resume" class="primary">繼續</button>
+      <button id="fullscreen2" class="touch-only-block">全螢幕</button>
       <button id="to-menu">回主選單</button>
     </div>
   </div>

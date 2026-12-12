@@ -113,3 +113,16 @@ $('btn-pause').addEventListener('click', () => game.togglePause());
 const touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 document.body.classList.toggle('touch', touch);
 renderMenu();
+
+// Fullscreen hides the mobile browser's address bar (Android; iPhone Safari has no fullscreen API).
+async function goFullscreen() {
+  try {
+    await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    await (screen.orientation as unknown as { lock?: (o: string) => Promise<void> }).lock?.('landscape');
+  } catch { /* refused or unsupported */ }
+}
+for (const id of ['fullscreen', 'fullscreen2']) {
+  const b = $(id);
+  if (!document.fullscreenEnabled) b.classList.add('hidden');
+  b.addEventListener('click', goFullscreen);
+}

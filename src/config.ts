@@ -30,7 +30,7 @@ export const FACTIONS: Record<FactionId, Faction> = {
   },
   bird: {
     id: 'bird', name: '翠鳥族', short: '翠鳥', color: 0x19c37d, css: '#19c37d', fur: 0x2aa9c9,
-    stats: { speed: 8, accel: 7, agility: 6, stability: 3, push: 3, energy: 5 },
+    stats: { speed: 8, accel: 7, agility: 6, stability: 4, push: 3, energy: 5 },
     skillName: '順風氣流', skillDesc: '自己與附近隊友短暫加速', repairTime: 5,
   },
   shiba: {
@@ -75,3 +75,9 @@ export const TACTIC_LABEL: Record<Tactic, string> = { attack: '全力進攻', ba
 
 /** striker = player only flies the striker; team = player can switch between all three. */
 export type ControlMode = 'striker' | 'team';
+
+export const ULT_NAME: Record<FactionId, string> = { cat: '九命貓魂', bird: '暴風羽陣', shiba: '疾風柴影', hamster: '滾輪超載' };
+export const ULT_DESC: Record<FactionId, string> = {
+  cat: '8 秒內不會跌落', bird: '吹飛附近敵機並造成失衡', shiba: '6 秒內極速提升、衝刺幾乎無冷卻', hamster: '全隊平衡全滿，維修中的隊友時間減半',
+};
+export const ULT_USES = 2;

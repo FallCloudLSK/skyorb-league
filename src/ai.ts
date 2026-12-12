@@ -51,7 +51,7 @@ function avoid(d: Drone, foes: Drone[], c: Control) {
 
 export function thinkStriker(d: Drone, v: TeamView, aim: number) {
   const c = d.ai;
-  c.dash = false; c.skill = false;
+  c.dash = false; c.skill = false; c.ult = wantUlt(d, v);
   const s = v.attackSign;
   const gx = ARENA.goalX * s;
   const behind = (d.pos.x - gx) * s > -0.5;
@@ -77,7 +77,7 @@ export function thinkStriker(d: Drone, v: TeamView, aim: number) {
 
 export function thinkGuard(d: Drone, v: TeamView, aim: number) {
   const c = d.ai;
-  c.dash = false; c.skill = false;
+  c.dash = false; c.skill = false; c.ult = wantUlt(d, v);
   const s = v.attackSign;
   const ownGoalX = -ARENA.goalX * s;
   const foeStriker = v.foes.find((f) => f.role === 'striker')!;
@@ -106,6 +106,13 @@ export function thinkGuard(d: Drone, v: TeamView, aim: number) {
       if (dd < best) { best = dd; chase = f; }
     }
     if (myStriker.fallen && !foeStriker.fallen) chase = foeStriker;
+    // our striker closing on their ring: knock their keeper out of the way
+    const theirGoal = ARENA.goalX * s;
+    if (!myStriker.fallen && Math.abs(myStriker.pos.x - theirGoal) < 14) {
+      const keeper = v.foes.filter((f) => !f.fallen && f.role === 'guard')
+        .sort((a, b) => Math.abs(a.pos.x - theirGoal) - Math.abs(b.pos.x - theirGoal))[0];
+      if (keeper && Math.abs(keeper.pos.x - theirGoal) < 4) chase = keeper;
+    }
     // their striker is in our half: drop the escort job and hunt it
     if (!foeStriker.fallen && foeStriker.pos.x * s < 0) chase = foeStriker;
     if (!chase) target.set(0, ARENA.goalY, 0);
@@ -120,4 +127,15 @@ export function thinkGuard(d: Drone, v: TeamView, aim: number) {
   if (d.faction.id === 'hamster' && v.mates.some((m) => !m.fallen && m.balance > 50 && m.pos.distanceTo(d.pos) < 8)) c.skill = true;
   if (d.faction.id === 'bird' && dist > 16) c.skill = true;
   if (d.faction.id === 'shiba' && chase && dist > 6 && dist < 9) c.skill = true;
+}
+
+function wantUlt(d: Drone, v: TeamView): boolean {
+  if (d.ult < 100 || d.ultUses <= 0) return false;
+  const near = v.foes.filter((f) => !f.fallen && f.pos.distanceTo(d.pos) < 9).length;
+  switch (d.faction.id) {
+    case 'cat': return d.balance > 55;
+    case 'bird': return near >= 2;
+    case 'shiba': return d.role === 'striker' ? Math.abs(d.pos.x - ARENA.goalX * v.attackSign) < 22 : near >= 1;
+    case 'hamster': return v.mates.some((m) => m.fallen) || v.mates.reduce((a, m) => a + m.balance, 0) > 150;
+  }
 }

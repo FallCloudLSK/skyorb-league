@@ -6,6 +6,7 @@ export interface InputFrame {
   camDelta: number; // radians to rotate the camera this frame
   dash: boolean;
   skill: boolean;
+  ult: boolean;
   toStriker: boolean;
   toGuard: boolean;
   track: boolean;
@@ -97,6 +98,7 @@ export class Input {
     };
     tap('btn-dash', 'TouchDash');
     tap('btn-skill', 'TouchSkill');
+    tap('btn-ult', 'TouchUlt');
     tap('btn-striker', 'TouchStriker');
     tap('btn-guard', 'TouchGuard');
     tap('btn-track', 'TouchTrack');
@@ -120,6 +122,7 @@ export class Input {
       mx, mz, up, camDelta,
       dash: p('KeyF', 'KeyJ', 'MouseDash', 'TouchDash'),
       skill: p('KeyQ', 'KeyK', 'TouchSkill'),
+      ult: p('KeyR', 'KeyL', 'TouchUlt'),
       toStriker: p('KeyE', 'TouchStriker'),
       toGuard: p('Tab', 'TouchGuard'),
       track: p('KeyV', 'TouchTrack'),

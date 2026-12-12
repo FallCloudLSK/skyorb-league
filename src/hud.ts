@@ -1,14 +1,22 @@
 import * as THREE from 'three';
-import { ARENA, MAX_BALANCE, Tactic, TACTIC_LABEL } from './config';
+import { ARENA, MAX_BALANCE, Tactic, TACTIC_LABEL, ULT_NAME } from './config';
 import type { Drone } from './drone';
 
 const $ = (id: string) => document.getElementById(id)!;
+
+/** Stability is shown like HP: full green, orange under 2/3, red under 1/3. */
+function setStability(bar: HTMLElement, d: Drone) {
+  const hp = d.fallen ? 0 : 1 - d.balance / MAX_BALANCE;
+  bar.style.width = `${hp * 100}%`;
+  bar.className = hp < 1 / 3 ? 'red' : hp < 2 / 3 ? 'orange' : 'green';
+}
 
 export class Hud {
   private cards = new Map<Drone, { bar: HTMLElement; status: HTMLElement; el: HTMLElement }>();
   private bannerTimer = 0;
   private mini = $('minimap') as HTMLCanvasElement;
   private miniCtx = this.mini.getContext('2d')!;
+  private v = new THREE.Vector3();
 
   show(on: boolean) { $('hud').classList.toggle('hidden', !on); }
 
@@ -20,7 +28,8 @@ export class Hud {
         const el = document.createElement('div');
         el.className = 'card';
         el.style.setProperty('--c', d.faction.css);
-        el.innerHTML = `<span class="role">${d.role === 'striker' ? '★' : '盾'}</span><span class="nm">${d.name}</span><div class="bar"><i></i></div><span class="st"></span>`;
+        const label = d.role === 'striker' ? '射手' : `護衛${d.slot}`;
+        el.innerHTML = `<span class="role">${d.role === 'striker' ? '★' : '盾'}</span><span class="nm">${label}</span><span class="st"></span><div class="bar"><i></i></div>`;
         box.appendChild(el);
         this.cards.set(d, { bar: el.querySelector('.bar i') as HTMLElement, status: el.querySelector('.st') as HTMLElement, el });
       }
@@ -31,7 +40,9 @@ export class Hud {
     $('name-a').style.color = a[0].faction.css;
     $('name-b').textContent = b[0].faction.name;
     $('name-b').style.color = b[0].faction.css;
-    $('skill-name').textContent = a[0].faction.skillName;
+    $('ult-name').textContent = '大絕';
+    $('btn-ult').title = ULT_NAME[a[0].faction.id];
+    $('actions').style.setProperty('--c', a[0].faction.css);
     $('mk-own').style.setProperty('--c', a[0].faction.css);
     $('mk-foe').style.setProperty('--c', b[0].faction.css);
   }
@@ -47,19 +58,26 @@ export class Hud {
     $('tactic-label').textContent = TACTIC_LABEL[p.tactic];
 
     for (const [d, c] of this.cards) {
-      c.bar.style.width = `${(d.balance / MAX_BALANCE) * 100}%`;
-      c.bar.classList.toggle('danger', d.balance > 70);
+      setStability(c.bar, d);
       c.status.textContent = d.fallen ? `維修 ${Math.max(0, d.repair).toFixed(1)}` : '';
       c.el.classList.toggle('down', d.fallen);
       c.el.classList.toggle('me', d.controlled);
     }
     const me = p.controlled;
     $('me-name').textContent = me.name;
-    ($('me-bal') as HTMLElement).style.width = `${(me.balance / MAX_BALANCE) * 100}%`;
-    ($('me-bal') as HTMLElement).classList.toggle('danger', me.balance > 70);
-    this.cooldown('cd-dash', me.dashCd / 1.6);
-    this.cooldown('cd-skill', me.skillCd / me.skillCooldown);
-    $('btn-skill').textContent = me.faction.skillName.slice(0, 2);
+    setStability($('me-bal'), me);
+    this.cooldown('btn-dash', me.dashCd, me.dashCooldown, me.fallen);
+    this.cooldown('btn-skill', me.skillCd, me.skillCooldown, me.fallen);
+    $('skill-name').textContent = me.faction.skillName;
+    // ultimate: energy ring fills clockwise, small number = uses left, padlock at 0
+    const ring = $('ring-ult');
+    ring.style.setProperty('--e', `${me.ult * 3.6}deg`);
+    const locked = me.ultUses <= 0;
+    ring.classList.toggle('full', me.ult >= 100 && !locked);
+    ring.classList.toggle('locked', locked);
+    $('btn-ult').classList.toggle('active', me.ultTime > 0);
+    $('btn-ult').classList.toggle('disabled', me.fallen);
+    $('ult-count').textContent = String(me.ultUses);
 
     if (this.bannerTimer > 0) {
       this.bannerTimer -= dt;
@@ -68,7 +86,23 @@ export class Hud {
     this.drawMinimap(p.drones);
   }
 
-  private v = new THREE.Vector3();
+  /** Translucent wedge that unwinds counter-clockwise as the cooldown runs out. */
+  private cooldown(id: string, left: number, total: number, disabled: boolean) {
+    const btn = $(id);
+    const frac = Math.max(0, Math.min(1, left / total));
+    btn.style.setProperty('--p', `${frac * 360}deg`);
+    btn.classList.toggle('cooling', frac > 0);
+    btn.classList.toggle('disabled', disabled);
+    const sec = btn.querySelector('.sec');
+    if (sec) sec.textContent = frac > 0 ? left.toFixed(left < 1 ? 1 : 0) : '';
+  }
+
+  banner(text: string, sub = '', seconds = 1.6) {
+    $('banner-text').textContent = text;
+    $('banner-sub').textContent = sub;
+    $('banner').classList.remove('hidden');
+    this.bannerTimer = seconds;
+  }
 
   /** Screen-edge tags that always show where both strikers are. */
   markers(cam: THREE.Camera, own: Drone, foe: Drone) {
@@ -86,7 +120,7 @@ export class Hud {
     const behind = v.z > 1;
     let x = v.x, y = v.y;
     if (behind) { x = -x; y = -y; }
-    const W = innerWidth, H = innerHeight, m = 0.9;
+    const W = innerWidth, H = innerHeight, m = 0.86;
     const off = behind || Math.abs(x) > m || Math.abs(y) > m;
     if (off) {
       const k = m / Math.max(Math.abs(x), Math.abs(y), 1e-3);
@@ -94,22 +128,9 @@ export class Hud {
     }
     el.classList.toggle('edge', off);
     el.style.left = `${((x + 1) / 2) * W}px`;
-    el.style.top = `${((1 - y) / 2) * H}px`;
+    el.style.top = `${Math.max(off ? 0 : 78, ((1 - y) / 2) * H)}px`; // stay clear of the scoreboard
     const arrow = el.querySelector('.arr') as HTMLElement;
     arrow.style.transform = `rotate(${Math.atan2(-y, x)}rad)`;
-  }
-
-  private cooldown(id: string, frac: number) {
-    const el = $(id) as HTMLElement;
-    el.style.setProperty('--p', `${Math.max(0, Math.min(1, frac)) * 100}%`);
-    el.classList.toggle('ready', frac <= 0);
-  }
-
-  banner(text: string, sub = '', seconds = 1.6) {
-    $('banner-text').textContent = text;
-    $('banner-sub').textContent = sub;
-    $('banner').classList.remove('hidden');
-    this.bannerTimer = seconds;
   }
 
   private drawMinimap(drones: Drone[]) {
@@ -131,7 +152,7 @@ export class Hud {
       c.fillStyle = d.faction.css;
       const r = d.role === 'striker' ? 5 : 3.5;
       c.beginPath(); c.arc(d.pos.x * s, d.pos.z * s, r, 0, Math.PI * 2); c.fill();
-      if (d.role === 'striker') { c.strokeStyle = '#ffe066'; c.lineWidth = 1.5; c.stroke(); }
+      if (d.role === 'striker') { c.strokeStyle = '#fff'; c.lineWidth = 1.5; c.stroke(); }
       if (d.controlled) { c.strokeStyle = '#fff'; c.lineWidth = 2; c.beginPath(); c.arc(d.pos.x * s, d.pos.z * s, r + 3, 0, Math.PI * 2); c.stroke(); }
     }
     c.restore();
