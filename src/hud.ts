@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { ARENA, MAX_BALANCE, Tactic, TACTIC_LABEL } from './config';
 import type { Drone } from './drone';
 
@@ -31,11 +32,14 @@ export class Hud {
     $('name-b').textContent = b[0].faction.name;
     $('name-b').style.color = b[0].faction.css;
     $('skill-name').textContent = a[0].faction.skillName;
+    $('mk-own').style.setProperty('--c', a[0].faction.css);
+    $('mk-foe').style.setProperty('--c', b[0].faction.css);
   }
 
   update(dt: number, p: {
-    score: number[]; clock: number; half: number; golden: boolean; controlled: Drone; tactic: Tactic; drones: Drone[];
+    score: number[]; clock: number; half: number; golden: boolean; controlled: Drone; tactic: Tactic; drones: Drone[]; tracking: boolean;
   }) {
+    $('btn-track').classList.toggle('on', p.tracking);
     $('score').textContent = `${p.score[0]} : ${p.score[1]}`;
     const t = Math.max(0, Math.ceil(p.clock));
     $('clock').textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
@@ -62,6 +66,37 @@ export class Hud {
       if (this.bannerTimer <= 0) $('banner').classList.add('hidden');
     }
     this.drawMinimap(p.drones);
+  }
+
+  private v = new THREE.Vector3();
+
+  /** Screen-edge tags that always show where both strikers are. */
+  markers(cam: THREE.Camera, own: Drone, foe: Drone) {
+    this.place($('mk-own'), cam, own, own.controlled);
+    this.place($('mk-foe'), cam, foe, false);
+  }
+
+  private place(el: HTMLElement, cam: THREE.Camera, d: Drone, hide: boolean) {
+    if (hide) { el.style.display = 'none'; return; }
+    el.style.display = '';
+    el.classList.toggle('down', d.fallen);
+    const v = this.v.copy(d.pos);
+    v.y += 2.2;
+    v.project(cam);
+    const behind = v.z > 1;
+    let x = v.x, y = v.y;
+    if (behind) { x = -x; y = -y; }
+    const W = innerWidth, H = innerHeight, m = 0.9;
+    const off = behind || Math.abs(x) > m || Math.abs(y) > m;
+    if (off) {
+      const k = m / Math.max(Math.abs(x), Math.abs(y), 1e-3);
+      x *= k; y *= k;
+    }
+    el.classList.toggle('edge', off);
+    el.style.left = `${((x + 1) / 2) * W}px`;
+    el.style.top = `${((1 - y) / 2) * H}px`;
+    const arrow = el.querySelector('.arr') as HTMLElement;
+    arrow.style.transform = `rotate(${Math.atan2(-y, x)}rad)`;
   }
 
   private cooldown(id: string, frac: number) {

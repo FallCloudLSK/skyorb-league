@@ -60,11 +60,11 @@ export function thinkStriker(d: Drone, v: TeamView, aim: number) {
   if (behind) {
     // came out the back or got knocked behind: loop round the side
     target.set(gx - s * 8, ARENA.goalY, d.pos.z >= 0 ? 7 : -7);
-  } else if ((d.pos.x - gx) * s > -7 && lateral < 1.3) {
+  } else if ((d.pos.x - gx) * s > -7 && lateral < 1.0) {
     target.set(gx + s * 4, ARENA.goalY, 0); // commit through the ring
     const facingGoal = d.vel.x * s > 2;
     if (facingGoal && aim > 0.7) c.dash = true;
-    if (facingGoal && d.faction.id === 'cat' && (d.pos.x - gx) * s < -4) c.skill = true;
+    if (facingGoal && d.faction.id === 'shiba' && (d.pos.x - gx) * s < -4) c.skill = true;
   } else {
     target.set(gx - s * 6, ARENA.goalY, 0); // line up in front
   }
@@ -72,7 +72,7 @@ export function thinkStriker(d: Drone, v: TeamView, aim: number) {
   if (!behind) avoid(d, v.foes, c);
   if (d.faction.id === 'bird' && dist > 14) c.skill = true;
   if (d.faction.id === 'hamster' && d.balance > 55) c.skill = true;
-  if (d.faction.id === 'shiba' && v.foes.some((f) => !f.fallen && f.pos.distanceTo(d.pos) < 4)) c.skill = true;
+  if (d.faction.id === 'cat' && v.foes.some((f) => !f.fallen && f.pos.distanceTo(d.pos) < 3.5 && f.vel.clone().sub(d.vel).dot(f.pos.clone().sub(d.pos)) < -20)) c.skill = true;
 }
 
 export function thinkGuard(d: Drone, v: TeamView, aim: number) {
@@ -87,9 +87,16 @@ export function thinkGuard(d: Drone, v: TeamView, aim: number) {
   let chase: Drone | null = null;
 
   if (defend) {
-    const front = tmp.set(ownGoalX + s * 4, ARENA.goalY, 0);
-    if (!foeStriker.fallen && foeStriker.pos.distanceTo(front) < 12) chase = foeStriker;
-    else target.copy(front).lerp(foeStriker.pos, 0.3);
+    // keeper: sit on our ring and mirror their striker's line; lunge only when it is right there
+    const keeperSpot = new THREE.Vector3(ownGoalX + s * (d.slot === 2 ? 6 : 1.0), ARENA.goalY, 0);
+    if (!foeStriker.fallen && foeStriker.pos.distanceTo(keeperSpot) < 3.2) chase = foeStriker;
+    else {
+      target.copy(keeperSpot);
+      if (!foeStriker.fallen) {
+        target.z = THREE.MathUtils.clamp(foeStriker.pos.z * 0.25, -0.6, 0.6);
+        target.y = ARENA.goalY + THREE.MathUtils.clamp((foeStriker.pos.y - ARENA.goalY) * 0.25, -0.6, 0.6);
+      }
+    }
   } else {
     // escort: hit whichever enemy is closest to our striker, else hunt their striker
     let best = 1e9;
@@ -99,6 +106,8 @@ export function thinkGuard(d: Drone, v: TeamView, aim: number) {
       if (dd < best) { best = dd; chase = f; }
     }
     if (myStriker.fallen && !foeStriker.fallen) chase = foeStriker;
+    // their striker is in our half: drop the escort job and hunt it
+    if (!foeStriker.fallen && foeStriker.pos.x * s < 0) chase = foeStriker;
     if (!chase) target.set(0, ARENA.goalY, 0);
   }
   if (chase) target.copy(chase.pos).addScaledVector(chase.vel, 0.25);
@@ -107,8 +116,8 @@ export function thinkGuard(d: Drone, v: TeamView, aim: number) {
     tmp.subVectors(chase.pos, d.pos).normalize();
     if (tmp.x * d.vel.x + tmp.z * d.vel.z > 3) c.dash = true;
   }
-  if (d.faction.id === 'shiba' && chase && dist < 4.5) c.skill = true;
+  if (d.faction.id === 'cat' && chase && dist < 4) c.skill = true;
   if (d.faction.id === 'hamster' && v.mates.some((m) => !m.fallen && m.balance > 50 && m.pos.distanceTo(d.pos) < 8)) c.skill = true;
   if (d.faction.id === 'bird' && dist > 16) c.skill = true;
-  if (d.faction.id === 'cat' && chase && dist > 6 && dist < 9) c.skill = true;
+  if (d.faction.id === 'shiba' && chase && dist > 6 && dist < 9) c.skill = true;
 }

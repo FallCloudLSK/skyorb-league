@@ -121,3 +121,22 @@ select { font: inherit; padding: 4px 8px; border-radius: 8px; margin-left: 6px; 
   body.touch #score { font-size: 22px; }
   #banner-text { font-size: 44px; }
 }
+
+/* ---------- v0.2 ---------- */
+.marker { position: absolute; transform: translate(-50%, -100%); pointer-events: none; white-space: nowrap; font-size: 13px; }
+.marker b { display: inline-block; padding: 2px 8px; border-radius: 10px; background: var(--c); color: #fff;
+  border: 2px solid #ffe066; text-shadow: 0 1px 2px rgba(0,0,0,.5); }
+.marker.foe b { border-color: #fff; box-shadow: 0 0 0 2px var(--c), 0 0 10px var(--c); }
+.marker .arr { display: none; color: var(--c); font-size: 18px; margin-right: 2px; }
+.marker.edge { transform: translate(-50%, -50%); }
+.marker.edge .arr { display: inline-block; }
+.marker.down b { opacity: .55; }
+#btn-track { position: absolute; top: calc(max(8px, env(safe-area-inset-top)) + 206px); right: max(8px, env(safe-area-inset-right));
+  height: 34px; padding: 0 10px; border-radius: 17px; border: 2px solid rgba(255,255,255,.6); background: rgba(20,24,60,.5); color: #fff; font-weight: 700; font-size: 13px; }
+#btn-track.on { background: rgba(126,224,129,.7); }
+body.touch #btn-track { top: calc(max(8px, env(safe-area-inset-top)) + 122px); right: calc(max(8px, env(safe-area-inset-right)) + 50px); }
+#tbuttons button.span2 { grid-column: span 2; width: auto; }
+body.striker-mode .team-only { display: none; }
+.touch-only { display: none !important; }
+body.touch .touch-only { display: flex !important; }
+.note { font-size: 12px; color: #a0522d; margin: 0; }

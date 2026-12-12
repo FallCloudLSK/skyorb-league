@@ -1,5 +1,5 @@
 import { unlockAudio } from './audio';
-import { DIFFICULTY, Difficulty, FACTION_IDS, FACTIONS, FactionId } from './config';
+import { ControlMode, DIFFICULTY, Difficulty, FACTION_IDS, FACTIONS, FactionId, HALF_CHOICES } from './config';
 import { Game, MatchSetup } from './game';
 import { loadSave, writeSave } from './save';
 
@@ -46,8 +46,16 @@ function renderMenu() {
   if (enemy === player) enemy = 'random';
 }
 
+const st = save.settings;
 const diff = $<HTMLSelectElement>('difficulty');
-for (const [k, v] of Object.entries(DIFFICULTY)) diff.add(new Option(v.label, k, false, k === 'normal'));
+for (const [k, v] of Object.entries(DIFFICULTY)) diff.add(new Option(v.label, k, false, k === st.difficulty));
+const half = $<HTMLSelectElement>('half-len');
+for (const h of HALF_CHOICES) half.add(new Option(`${h} 秒`, String(h), false, h === st.half));
+const mode = $<HTMLSelectElement>('mode');
+mode.value = st.mode;
+const assist = $<HTMLInputElement>('assist'), tracking = $<HTMLInputElement>('tracking'), gyro = $<HTMLInputElement>('gyro');
+assist.checked = st.assist; tracking.checked = st.tracking; gyro.checked = st.gyro;
+if (!game.gyro.available) gyro.disabled = true;
 
 let lastSetup: MatchSetup | null = null;
 function startMatch(setup?: MatchSetup) {
@@ -58,8 +66,13 @@ function startMatch(setup?: MatchSetup) {
       player,
       enemy: enemy === 'random' ? pool[Math.floor(Math.random() * pool.length)] : enemy,
       difficulty: diff.value as Difficulty,
-      assist: $<HTMLInputElement>('assist').checked,
+      assist: assist.checked,
+      mode: mode.value as ControlMode,
+      tracking: tracking.checked,
+      gyro: gyro.checked,
+      half: Number(half.value),
     };
+    save.settings = { difficulty: setup.difficulty, half: setup.half, mode: setup.mode, assist: setup.assist, tracking: setup.tracking, gyro: setup.gyro };
   }
   lastSetup = setup;
   save.lastFaction = setup.player;

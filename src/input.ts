@@ -6,7 +6,9 @@ export interface InputFrame {
   camDelta: number; // radians to rotate the camera this frame
   dash: boolean;
   skill: boolean;
-  switchMate: boolean;
+  toStriker: boolean;
+  toGuard: boolean;
+  track: boolean;
   tactic: boolean;
   tacticPick: number; // 0 none, 1 attack, 2 balanced, 3 defend
   pause: boolean;
@@ -95,7 +97,9 @@ export class Input {
     };
     tap('btn-dash', 'TouchDash');
     tap('btn-skill', 'TouchSkill');
-    tap('btn-switch', 'TouchSwitch');
+    tap('btn-striker', 'TouchStriker');
+    tap('btn-guard', 'TouchGuard');
+    tap('btn-track', 'TouchTrack');
     tap('btn-tactic', 'TouchTactic');
   }
 
@@ -116,7 +120,9 @@ export class Input {
       mx, mz, up, camDelta,
       dash: p('KeyF', 'KeyJ', 'MouseDash', 'TouchDash'),
       skill: p('KeyQ', 'KeyK', 'TouchSkill'),
-      switchMate: p('Tab', 'KeyE', 'TouchSwitch'),
+      toStriker: p('KeyE', 'TouchStriker'),
+      toGuard: p('Tab', 'TouchGuard'),
+      track: p('KeyV', 'TouchTrack'),
       tactic: p('KeyT', 'TouchTactic'),
       tacticPick: p('Digit1') ? 1 : p('Digit2') ? 2 : p('Digit3') ? 3 : 0,
       pause: p('Escape', 'KeyP'),

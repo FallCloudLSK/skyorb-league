@@ -25,8 +25,8 @@ export interface Faction {
 export const FACTIONS: Record<FactionId, Faction> = {
   cat: {
     id: 'cat', name: '橘喵族', short: '橘喵', color: 0xff8a2a, css: '#ff8a2a', fur: 0xf29a4a,
-    stats: { speed: 6, accel: 7, agility: 8, stability: 4, push: 4, energy: 5 },
-    skillName: '貓步瞬移', skillDesc: '朝前方瞬間移動一段距離', repairTime: 4,
+    stats: { speed: 5, accel: 4, agility: 4, stability: 8, push: 8, energy: 5 },
+    skillName: '胖貓壓頂', skillDesc: '短暫變得超重：不會失衡、撞擊力大增', repairTime: 5,
   },
   bird: {
     id: 'bird', name: '翠鳥族', short: '翠鳥', color: 0x19c37d, css: '#19c37d', fur: 0x2aa9c9,
@@ -35,8 +35,8 @@ export const FACTIONS: Record<FactionId, Faction> = {
   },
   shiba: {
     id: 'shiba', name: '赤柴族', short: '赤柴', color: 0xe8413a, css: '#e8413a', fur: 0xd9783d,
-    stats: { speed: 4, accel: 4, agility: 4, stability: 8, push: 8, energy: 4 },
-    skillName: '汪汪咆哮', skillDesc: '震開附近敵機並造成失衡', repairTime: 5,
+    stats: { speed: 7, accel: 7, agility: 8, stability: 4, push: 5, energy: 5 },
+    skillName: '柴步瞬移', skillDesc: '朝前方瞬間移動一段距離', repairTime: 4,
   },
   hamster: {
     id: 'hamster', name: '金鼠族', short: '金鼠', color: 0xf2c230, css: '#f2c230', fur: 0xe9b874,
@@ -52,12 +52,14 @@ export const ARENA = {
   height: 16,
   goalX: 22, // goal rings sit at x = ±goalX
   goalY: 6,
-  ringR: 2.6,
+  ringR: 2.4,
   ringTube: 0.32,
 };
 
 export const DRONE_R = 0.9;
-export const HALF_SECONDS = Number(new URLSearchParams(location.search).get('half')) || 180;
+/** ?half=N overrides the menu's half length (seconds), handy for tests. */
+export const HALF_OVERRIDE = Number(new URLSearchParams(location.search).get('half')) || 0;
+export const HALF_CHOICES = [90, 120];
 export const GOLDEN_SECONDS = 60;
 export const MAX_BALANCE = 100;
 
@@ -70,3 +72,6 @@ export const DIFFICULTY: Record<Difficulty, { label: string; speed: number; aim:
 
 export type Tactic = 'attack' | 'balanced' | 'defend';
 export const TACTIC_LABEL: Record<Tactic, string> = { attack: '全力進攻', balanced: '平衡', defend: '死守球門' };
+
+/** striker = player only flies the striker; team = player can switch between all three. */
+export type ControlMode = 'striker' | 'team';

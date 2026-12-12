@@ -2,13 +2,17 @@ import * as THREE from 'three';
 import { thinkGuard, thinkStriker, TeamView } from './ai';
 import { sfx } from './audio';
 import {
-  ARENA, DIFFICULTY, Difficulty, DRONE_R, FACTIONS, FactionId, GOLDEN_SECONDS, HALF_SECONDS, MAX_BALANCE, Tactic,
+  ARENA, ControlMode, DIFFICULTY, Difficulty, DRONE_R, FACTIONS, FactionId, GOLDEN_SECONDS, HALF_OVERRIDE, MAX_BALANCE, Tactic,
 } from './config';
 import { Control, Drone, emptyControl, integrate } from './drone';
+import { Gyro } from './gyro';
 import { Hud } from './hud';
 import { Input } from './input';
 
-export interface MatchSetup { player: FactionId; enemy: FactionId; difficulty: Difficulty; assist: boolean; }
+export interface MatchSetup {
+  player: FactionId; enemy: FactionId; difficulty: Difficulty; assist: boolean;
+  mode: ControlMode; tracking: boolean; gyro: boolean; half: number;
+}
 type State = 'idle' | 'countdown' | 'play' | 'goal' | 'halftime' | 'end' | 'paused';
 
 interface Fx { mesh: THREE.Mesh; life: number; max: number; grow: number; }
@@ -31,7 +35,12 @@ export class Game {
   private resumeState: State = 'play';
   private stateTime = 0;
   private half = 1;
-  private clock = HALF_SECONDS;
+  private clock = 120;
+  private halfLen = 120;
+  private tracking = true;
+  private trackOffset = 0;
+  readonly gyro = new Gyro();
+  private lastGuard = 1;
   private golden = false;
   private score = [0, 0];
   private controlled!: Drone;
@@ -186,15 +195,21 @@ export class Game {
     this.score = [0, 0];
     this.half = 1;
     this.golden = false;
-    this.clock = HALF_SECONDS;
+    this.halfLen = HALF_OVERRIDE || setup.half;
+    this.clock = this.halfLen;
     this.tactic = 'balanced';
+    this.tracking = setup.tracking;
+    this.trackOffset = 0;
+    this.lastGuard = 1;
+    if (setup.gyro) this.gyro.enable(); else this.gyro.disable();
+    document.body.classList.toggle('striker-mode', setup.mode === 'striker');
     this.setControlled(this.teams[0][0]);
     this.kickoff(true);
     this.hud.show(true);
   }
 
   private kickoff(fullRepair: boolean) {
-    const spots = [[-11, 6, 0], [-7, 5, -6], [-7, 5, 6]];
+    const spots = [[-10, 6, 0], [-21, 6, 0], [-7, 5, 6]]; // striker, keeper, escort
     for (const d of this.drones) {
       if (fullRepair) d.resetFull();
       else { d.fallen = false; d.vel.set(0, 0, 0); d.body.rotation.set(0, 0, 0); d.invuln = 0; }
@@ -216,13 +231,27 @@ export class Game {
     d.controlled = true;
   }
 
-  private switchMate() {
+  private toStriker() {
+    const st = this.teams[0][0];
+    if (!st.fallen) this.setControlled(st);
+  }
+
+  /** Alternates between the two guards (from the striker, returns to the last guard used). */
+  private toGuard() {
     const team = this.teams[0];
-    const i = team.indexOf(this.controlled);
-    for (let k = 1; k <= 3; k++) {
-      const n = team[(i + k) % 3];
-      if (!n.fallen) { this.setControlled(n); return; }
+    const cur = this.controlled.role === 'guard' ? this.controlled.slot : 0;
+    const first = cur === 0 ? this.lastGuard : cur === 1 ? 2 : 1;
+    for (const slot of [first, first === 1 ? 2 : 1]) {
+      const g = team[slot];
+      if (!g.fallen && g !== this.controlled) { this.setControlled(g); this.lastGuard = slot; return; }
     }
+  }
+
+  /** After the player's drone falls: striker first, then any guard still flying. */
+  private autoSwitch() {
+    if (!this.controlled.fallen) return;
+    const next = this.teams[0].find((d) => !d.fallen);
+    if (next) this.setControlled(next);
   }
 
   togglePause() {
@@ -249,7 +278,11 @@ export class Game {
     if (this.state === 'paused' || this.state === 'end') { this.updateCamera(dt, inp.camDelta, true); return; }
     this.stateTime += dt;
 
-    if (inp.switchMate) this.switchMate();
+    if (this.setup.mode === 'team') {
+      if (inp.toStriker) this.toStriker();
+      if (inp.toGuard) this.toGuard();
+    }
+    if (inp.track) { this.tracking = !this.tracking; this.trackOffset = 0; this.hud.banner(this.tracking ? '追蹤視角：開' : '追蹤視角：關', '', 0.8); }
     if (inp.tactic) this.tactic = TACTICS[(TACTICS.indexOf(this.tactic) + 1) % 3];
     if (inp.tacticPick) this.tactic = TACTICS[inp.tacticPick - 1];
 
@@ -283,6 +316,11 @@ export class Game {
         if (d.dashCd > wasDash && d.controlled) sfx.dash();
         if (!d.fallen && ctl.skill && this.state === 'play') this.useSkill(d, ctl);
       }
+      // goal-front brace: a guard hugging its own ring is anchored by the ring's field
+      for (const d of this.drones) {
+        const own = d.team === 0 ? -ARENA.goalX : ARENA.goalX;
+        d.braced = !d.fallen && d.role === 'guard' && Math.abs(d.pos.x - own) < 3 && Math.hypot(d.pos.y - ARENA.goalY, d.pos.z) < ARENA.ringR + 0.5;
+      }
       for (let it = 0; it < 2; it++) this.collideDrones();
       for (const d of this.drones) { this.collideArena(d); this.collideGoals(d); }
       for (const d of this.drones) {
@@ -304,7 +342,7 @@ export class Game {
 
     if (this.switchDelay >= 0) {
       this.switchDelay -= dt;
-      if (this.switchDelay < 0) this.switchMate();
+      if (this.switchDelay < 0) this.autoSwitch();
     }
 
     this.updateFx(dt);
@@ -320,13 +358,15 @@ export class Game {
     this.updateCamera(dt, inp.camDelta, inp.camInputRecent, inp);
     this.hud.update(dt, {
       score: this.score, clock: this.clock, half: this.half, golden: this.golden,
-      controlled: this.controlled, tactic: this.tactic, drones: this.drones,
+      controlled: this.controlled, tactic: this.tactic, drones: this.drones, tracking: this.tracking,
     });
+    this.hud.markers(this.camera, this.teams[0][0], this.teams[1][0]);
   }
   private lastCount = -1;
 
   private buildPlayerControl(inp: ReturnType<Input['read']>) {
     const c = this.playerCtl;
+    if (this.controlled.fallen) { c.dir.set(0, 0, 0); c.dash = false; c.skill = false; return; }
     const f = new THREE.Vector3(Math.sin(this.camYaw), 0, Math.cos(this.camYaw));
     const r = new THREE.Vector3(-Math.cos(this.camYaw), 0, Math.sin(this.camYaw));
     c.dir.copy(f).multiplyScalar(inp.mz).addScaledVector(r, inp.mx);
@@ -352,6 +392,9 @@ export class Game {
     const id = d.faction.id;
     const col = d.faction.color;
     if (id === 'cat') {
+      d.heavy = 2;
+      this.spawnFx(d.pos, col, 2.5, 0.4);
+    } else if (id === 'shiba') {
       const dir = c.dir.lengthSq() > 0.01 ? c.dir.clone().normalize() : d.facing();
       this.spawnFx(d.pos, col, 1.2, 0.35);
       d.pos.addScaledVector(dir, 6);
@@ -362,17 +405,6 @@ export class Game {
       d.boost = 2.5;
       for (const m of this.teams[d.team]) if (m !== d && !m.fallen && m.pos.distanceTo(d.pos) < 7) m.boost = Math.max(m.boost, 1.5);
       this.spawnFx(d.pos, col, 7, 0.5);
-    } else if (id === 'shiba') {
-      for (const f of this.teams[1 - d.team]) {
-        if (f.fallen) continue;
-        const n = f.pos.clone().sub(d.pos);
-        const dist = n.length();
-        if (dist < 7 && dist > 0.01) {
-          f.vel.addScaledVector(n.normalize(), 12);
-          f.addImbalance(18);
-        }
-      }
-      this.spawnFx(d.pos, col, 7, 0.45);
     } else {
       for (const m of this.teams[d.team]) {
         if (m.pos.distanceTo(d.pos) > 9) continue;
@@ -390,7 +422,7 @@ export class Game {
     d.tumble.set((Math.random() - 0.5) * 14, 0, (Math.random() - 0.5) * 14);
     sfx.fall();
     this.spawnFx(d.pos, 0xffffff, 2.2, 0.4);
-    if (d.controlled) this.switchDelay = 0.6;
+    if (d.controlled && this.setup.mode === 'team') this.switchDelay = 0.6;
   }
 
   private respawn(d: Drone) {
@@ -424,7 +456,7 @@ export class Game {
     if (this.golden) { this.finish(); return; }
     if (this.half === 1) {
       this.half = 2;
-      this.clock = HALF_SECONDS;
+      this.clock = this.halfLen;
       this.setState('halftime');
       this.hud.banner('上半場結束', '全隊無人機完全修復', 3);
       for (const d of this.drones) d.resetFull();
@@ -467,9 +499,10 @@ export class Game {
         a.vel.addScaledVector(n, -j0 / ma);
         b.vel.addScaledVector(n, j0 / mb);
         if (a.team !== b.team && rv > 2) {
-          const k = 4.2;
-          b.addImbalance(rv * (ma / (ma + mb)) * 2 * k * 0.5 * (a.dashTime > 0 ? 1.7 : 1));
-          a.addImbalance(rv * (mb / (ma + mb)) * 2 * k * 0.5 * (b.dashTime > 0 ? 1.7 : 1));
+          const rvc = Math.min(rv, 16);
+          const k = 2.6;
+          b.addImbalance(rvc * (ma / (ma + mb)) * 2 * k * 0.5 * (a.dashTime > 0 ? 1.5 : 1));
+          a.addImbalance(rvc * (mb / (ma + mb)) * 2 * k * 0.5 * (b.dashTime > 0 ? 1.5 : 1));
           if (a.controlled || b.controlled || rv > 8) sfx.hit(rv);
           if (rv > 7) this.spawnFx(a.pos.clone().addScaledVector(n, DRONE_R), 0xffffff, 1.4, 0.25);
         }
@@ -506,6 +539,13 @@ export class Game {
       const cx = gx, cy = ARENA.goalY + qy * ARENA.ringR, cz = qz * ARENA.ringR;
       this.pushOut(d, cx, cy, cz, tube);
       // pole
+      // the ring's energy film only lets the opposing striker through; everyone else bounces off it
+      const owner = gx < 0 ? 0 : 1;
+      if (!d.fallen && !(d.role === 'striker' && d.team !== owner) && l < ARENA.ringR && Math.abs(d.pos.x - gx) < DRONE_R) {
+        const side = Math.sign(d.prevPos.x - gx) || (gx < 0 ? 1 : -1);
+        d.pos.x = gx + side * DRONE_R;
+        if ((d.vel.x - 0) * side < 0) d.vel.x = -d.vel.x * 0.5;
+      }
       const poleTop = ARENA.goalY - ARENA.ringR;
       if (d.pos.y < poleTop) this.pushOut(d, gx, d.pos.y, 0, 0.35 + DRONE_R);
     }
@@ -557,16 +597,52 @@ export class Game {
     this.camera.lookAt(0, 4, 0);
   }
 
+  /** Where the tracking camera looks: striker -> enemy ring, guard -> enemy striker. */
+  private trackTarget(d: Drone): THREE.Vector3 | null {
+    const s = d.team === 0 ? 1 : -1;
+    const gx = ARENA.goalX * s;
+    if (d.role === 'striker') {
+      // past the ring plane: look back at the approach point so the loop round is easy
+      return (d.pos.x - gx) * s > -1 ? new THREE.Vector3(gx - s * 8, 0, 0) : new THREE.Vector3(gx, 0, 0);
+    }
+    const foeStriker = this.teams[1 - d.team][0];
+    if (!foeStriker.fallen) return foeStriker.pos;
+    const near = this.teams[1 - d.team].filter((f) => !f.fallen).sort((a, b) => a.pos.distanceTo(d.pos) - b.pos.distanceTo(d.pos))[0];
+    return near ? near.pos : null;
+  }
+
   private updateCamera(dt: number, camDelta: number, camRecent: boolean, inp?: ReturnType<Input['read']>) {
-    this.camYaw += camDelta;
     const d = this.controlled;
     if (!d) return;
-    if (inp && !camRecent && inp.mz > 0.3 && Math.abs(inp.mz) > Math.abs(inp.mx) && !d.fallen) {
-      const sp = Math.hypot(d.vel.x, d.vel.z);
-      if (sp > 3) {
-        const target = Math.atan2(d.vel.x, d.vel.z);
-        const diff = Math.atan2(Math.sin(target - this.camYaw), Math.cos(target - this.camYaw));
-        this.camYaw += diff * Math.min(1, dt * 1.2);
+    const gyro = this.gyro.consume();
+    // striker-only mode: while our striker is under repair, wait at its respawn point
+    if (d.fallen && this.setup.mode === 'striker') {
+      const s = d.team === 0 ? 1 : -1;
+      const spot = new THREE.Vector3(-s * (ARENA.goalX - 5), ARENA.goalY, 0);
+      this.camYaw = s > 0 ? Math.PI / 2 : -Math.PI / 2;
+      const want = spot.clone().add(new THREE.Vector3(-s * 7, 3, 0));
+      this.camPos.lerp(want, 1 - Math.exp(-dt * 3));
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(spot.x + s * 6, spot.y, 0);
+      return;
+    }
+    const target = this.tracking && !d.fallen ? this.trackTarget(d) : null;
+    if (target) {
+      // manual drag / gyro nudge the view; the nudge eases back to the target
+      this.trackOffset += camDelta + gyro;
+      if (!camRecent) this.trackOffset *= Math.exp(-dt * 1.5);
+      const want = Math.atan2(target.x - d.pos.x, target.z - d.pos.z) + this.trackOffset;
+      const diff = Math.atan2(Math.sin(want - this.camYaw), Math.cos(want - this.camYaw));
+      this.camYaw += diff * Math.min(1, dt * 5);
+    } else {
+      this.camYaw += camDelta + gyro;
+      if (inp && !camRecent && inp.mz > 0.3 && Math.abs(inp.mz) > Math.abs(inp.mx) && !d.fallen) {
+        const sp = Math.hypot(d.vel.x, d.vel.z);
+        if (sp > 3) {
+          const t = Math.atan2(d.vel.x, d.vel.z);
+          const diff = Math.atan2(Math.sin(t - this.camYaw), Math.cos(t - this.camYaw));
+          this.camYaw += diff * Math.min(1, dt * 1.2);
+        }
       }
     }
     const f = new THREE.Vector3(Math.sin(this.camYaw), 0, Math.cos(this.camYaw));

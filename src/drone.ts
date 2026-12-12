@@ -24,6 +24,7 @@ export class Drone {
   private strikerMark: THREE.Object3D;
   private playerMark: THREE.Mesh;
   private dizzy: THREE.Group;
+  private halo: THREE.Object3D | null = null;
 
   pos = new THREE.Vector3();
   vel = new THREE.Vector3();
@@ -38,6 +39,8 @@ export class Drone {
   dashTime = 0;
   skillCd = 0;
   boost = 0;
+  heavy = 0; // 胖貓壓頂 timer
+  braced = false; // guarding right in front of our own ring
   tumble = new THREE.Vector3();
   controlled = false;
   ai = emptyControl();
@@ -58,13 +61,28 @@ export class Drone {
     this.group.add(this.body, this.shell, this.cage);
 
     // Striker: golden star floating above. Player: white arrow.
-    const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.22), new THREE.MeshBasicMaterial({ color: 0xffe066 }));
-    star.position.y = DRONE_R + 0.45;
+    const star = new THREE.Group();
+    const crownMat = new THREE.MeshBasicMaterial({ color: 0xffffff }); // white reads against every team colour
+    star.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.38), crownMat));
+    star.position.y = DRONE_R + 0.6;
     this.strikerMark = star;
     star.visible = role === 'striker';
+    if (role === 'striker') {
+      // gold halo + a team-coloured light pillar so strikers read from across the arena
+      const halo = new THREE.Group();
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(DRONE_R * 1.3, 0.07, 8, 40), crownMat);
+      ring.rotation.x = Math.PI / 2;
+      halo.add(ring);
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 7, 10, 1, true),
+        new THREE.MeshBasicMaterial({ color: faction.color, transparent: true, opacity: 0.28, depthWrite: false }));
+      beam.position.y = DRONE_R + 4.6;
+      halo.add(beam);
+      this.halo = halo;
+      this.group.add(halo);
+    }
     this.playerMark = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.4, 3), new THREE.MeshBasicMaterial({ color: 0xffffff }));
     this.playerMark.rotation.x = Math.PI;
-    this.playerMark.position.y = DRONE_R + (role === 'striker' ? 1.05 : 0.6);
+    this.playerMark.position.y = DRONE_R + (role === 'striker' ? 1.3 : 0.6);
     this.group.add(star, this.playerMark);
 
     this.dizzy = new THREE.Group();
@@ -84,7 +102,7 @@ export class Drone {
   get maxSpeed() { return (7 + this.stats.speed * 1.1) * (this.boost > 0 ? 1.45 : 1); }
   get accelRate() { return (10 + this.stats.accel * 2.4) * (this.boost > 0 ? 1.35 : 1); }
   get drag() { return 0.9 + this.stats.agility * 0.12; }
-  get mass() { return 0.8 + this.stats.push * 0.1; }
+  get mass() { return (0.8 + this.stats.push * 0.1) * (this.heavy > 0 ? 1.6 : 1) * (this.braced ? 2.5 : 1); }
   get imbalanceMul() { return 1.45 - this.stats.stability * 0.09; }
   get skillCooldown() { return 9 * (1.3 - this.stats.energy * 0.06); }
   get name() { return `${this.faction.short}${this.role === 'striker' ? '射手' : '護衛' + this.slot}`; }
@@ -93,13 +111,13 @@ export class Drone {
 
   addImbalance(amount: number) {
     if (this.fallen || this.invuln > 0 || amount <= 0) return;
-    this.balance = Math.min(MAX_BALANCE, this.balance + amount * this.imbalanceMul);
+    this.balance = Math.min(MAX_BALANCE, this.balance + amount * this.imbalanceMul * (this.heavy > 0 ? 0.35 : 1) * (this.braced ? 0.4 : 1));
     this.sinceHit = 0;
   }
 
   resetFull() {
     this.balance = 0; this.fallen = false; this.repair = 0; this.invuln = 0;
-    this.dashCd = 0; this.dashTime = 0; this.skillCd = 0; this.boost = 0;
+    this.dashCd = 0; this.dashTime = 0; this.skillCd = 0; this.boost = 0; this.heavy = 0;
     this.vel.set(0, 0, 0); this.sinceHit = 99;
     this.body.rotation.set(0, 0, 0);
   }
@@ -134,7 +152,10 @@ export class Drone {
       this.dizzy.rotation.y += dt * 4;
     }
     this.strikerMark.rotation.y += dt * 2;
-    this.playerMark.position.y = DRONE_R + (this.role === 'striker' ? 1.05 : 0.6) + Math.sin(t * 5) * 0.06;
+    this.playerMark.position.y = DRONE_R + (this.role === 'striker' ? 1.3 : 0.6) + Math.sin(t * 5) * 0.06;
+    if (this.halo) { this.halo.visible = flying; this.halo.rotation.y += dt; }
+    const fat = this.heavy > 0 ? 1.3 : 1;
+    this.group.scale.setScalar(THREE.MathUtils.lerp(this.group.scale.x, fat, Math.min(1, dt * 10)));
   }
 
   private buildCage(): THREE.Object3D {
@@ -169,6 +190,7 @@ export class Drone {
     const pink = toon(0xff9fb0);
     const b = this.body;
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.52, 20, 16), fur);
+    if (f.id === 'cat') head.scale.set(1.18, 0.98, 1.12); // a proper chonk
     b.add(head);
     const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1) => {
       const m = new THREE.Mesh(geo, mat);
@@ -233,6 +255,7 @@ export function integrate(d: Drone, c: Control, dt: number, speedMul: number) {
   d.dashTime = Math.max(0, d.dashTime - dt);
   d.skillCd = Math.max(0, d.skillCd - dt);
   d.boost = Math.max(0, d.boost - dt);
+  d.heavy = Math.max(0, d.heavy - dt);
   d.sinceHit += dt;
 
   if (d.fallen) {
@@ -246,7 +269,7 @@ export function integrate(d: Drone, c: Control, dt: number, speedMul: number) {
     return;
   }
 
-  if (d.sinceHit > 1.5) d.balance = Math.max(0, d.balance - 7 * dt);
+  if (d.sinceHit > 1.2) d.balance = Math.max(0, d.balance - 10 * dt);
 
   const acc = d.accelRate * speedMul;
   d.vel.x += c.dir.x * acc * dt;

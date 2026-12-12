@@ -32,13 +32,17 @@
       </div>
     </div>
     <div id="banner" class="hidden"><div id="banner-text"></div><div id="banner-sub"></div></div>
+    <div id="mk-own" class="marker"><span class="arr">➤</span><b>★ 我方射手</b></div>
+    <div id="mk-foe" class="marker foe"><span class="arr">➤</span><b>★ 敵方射手</b></div>
     <button id="btn-pause" aria-label="暫停">II</button>
+    <button id="btn-track" aria-label="追蹤視角">追蹤</button>
 
     <div id="touch">
       <div id="joy"><div id="joy-knob"></div></div>
       <div id="tbuttons">
-        <button id="btn-tactic" class="small">戰術</button>
-        <button id="btn-switch" class="small">切換</button>
+        <button id="btn-tactic" class="small span2">戰術</button>
+        <button id="btn-striker" class="small team-only">射手</button>
+        <button id="btn-guard" class="small team-only">護衛</button>
         <button id="btn-up">▲</button>
         <button id="btn-skill">技能</button>
         <button id="btn-down">▼</button>
@@ -57,19 +61,31 @@
       <h2>對手族群</h2>
       <div id="enemies" class="factions small"></div>
       <div class="row">
-        <label>難度
-          <select id="difficulty"></select>
+        <label>難度 <select id="difficulty"></select></label>
+        <label>每半場 <select id="half-len"></select></label>
+        <label>控制模式
+          <select id="mode">
+            <option value="team">切換全隊</option>
+            <option value="striker">只控制射手</option>
+          </select>
         </label>
-        <label class="check"><input type="checkbox" id="assist" checked /> 自動高度輔助</label>
       </div>
+      <div class="row">
+        <label class="check"><input type="checkbox" id="assist" checked /> 自動高度輔助</label>
+        <label class="check"><input type="checkbox" id="tracking" checked /> 追蹤視角</label>
+        <label class="check touch-only"><input type="checkbox" id="gyro" /> 陀螺儀轉視角</label>
+      </div>
+      <p id="gyro-note" class="note hidden"></p>
       <button id="start" class="primary">開始比賽</button>
       <details class="help">
         <summary>操作說明與規則</summary>
         <ul>
           <li><b>規則</b>：只有頭上有 ★ 的射手機從正面穿過對方球門環才得分。其他機體負責撞擊、阻擋。</li>
           <li><b>失衡</b>：被撞會累積失衡條，滿了就跌落到地面維修，數秒後重新起飛。中場休息全隊完全修復。</li>
-          <li><b>電腦</b>：WASD 移動、空白鍵上升、Shift 下降、←→ 或拖曳滑鼠轉視角、F 或點擊左鍵衝刺、Q 技能、Tab 切換隊友、T 或 1/2/3 切換戰術、Esc 暫停。</li>
-          <li><b>手機</b>：左下搖桿移動、右側 ▲▼ 升降、衝刺與技能按鈕、拖曳畫面空白處轉視角。請橫向持機。</li>
+          <li><b>電腦</b>：WASD 移動、空白鍵上升、Shift 下降、←→ 或拖曳滑鼠轉視角、F 或點擊左鍵衝刺、Q 技能、E 切到射手、Tab 在兩個護衛間切換、V 開關追蹤視角、T 或 1/2/3 切換戰術、Esc 暫停。</li>
+          <li><b>手機</b>：左下搖桿移動、右側 ▲▼ 升降、衝刺與技能按鈕、「射手」「護衛」切換，拖曳畫面空白處轉視角，可開啟陀螺儀。請橫向持機。</li>
+          <li><b>追蹤視角</b>：射手的鏡頭自動對準敵方球門，護衛自動對準敵方射手，搖桿往前就是朝目標飛。拖曳畫面可暫時偏移，放開後回正。</li>
+          <li><b>只控制射手</b>：你只操控射手，護衛由 AI 負責；射手跌落時鏡頭停在復活點等待。</li>
         </ul>
       </details>
     </div>
