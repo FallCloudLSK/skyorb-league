@@ -1,0 +1,582 @@
+import * as THREE from 'three';
+import { thinkGuard, thinkStriker, TeamView } from './ai';
+import { sfx } from './audio';
+import {
+  ARENA, DIFFICULTY, Difficulty, DRONE_R, FACTIONS, FactionId, GOLDEN_SECONDS, HALF_SECONDS, MAX_BALANCE, Tactic,
+} from './config';
+import { Control, Drone, emptyControl, integrate } from './drone';
+import { Hud } from './hud';
+import { Input } from './input';
+
+export interface MatchSetup { player: FactionId; enemy: FactionId; difficulty: Difficulty; assist: boolean; }
+type State = 'idle' | 'countdown' | 'play' | 'goal' | 'halftime' | 'end' | 'paused';
+
+interface Fx { mesh: THREE.Mesh; life: number; max: number; grow: number; }
+
+const TACTICS: Tactic[] = ['attack', 'balanced', 'defend'];
+/** ?demo lets the AI fly the player's drone too (attract mode / automated tests). */
+const DEMO = new URLSearchParams(location.search).has('demo');
+
+export class Game {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(62, 1, 0.1, 400);
+  private input: Input;
+  private hud = new Hud();
+  private drones: Drone[] = [];
+  private teams: [Drone[], Drone[]] = [[], []];
+  private shadows = new Map<Drone, THREE.Mesh>();
+  private fx: Fx[] = [];
+  private state: State = 'idle';
+  private resumeState: State = 'play';
+  private stateTime = 0;
+  private half = 1;
+  private clock = HALF_SECONDS;
+  private golden = false;
+  private score = [0, 0];
+  private controlled!: Drone;
+  private camYaw = Math.PI / 2;
+  private camPos = new THREE.Vector3(-30, 10, 0);
+  private tactic: Tactic = 'balanced';
+  private switchDelay = -1;
+  private setup!: MatchSetup;
+  private last = performance.now();
+  private t = 0;
+  private playerCtl = emptyControl();
+  private idleCtl = emptyControl();
+  private arenaGroup = new THREE.Group();
+  private goalMeshes: THREE.Mesh[] = [];
+  onEnd: (result: { score: number[]; setup: MatchSetup }) => void = () => {};
+  onPause: (paused: boolean) => void = () => {};
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.input = new Input(canvas);
+    this.buildWorld();
+    addEventListener('resize', () => this.resize());
+    this.resize();
+    requestAnimationFrame(this.frame);
+  }
+
+  // ---------------------------------------------------------------- world
+  private buildWorld() {
+    const s = this.scene;
+    s.background = new THREE.Color(0x8fd0ff);
+    s.fog = new THREE.Fog(0x8fd0ff, 60, 160);
+    s.add(new THREE.HemisphereLight(0xffffff, 0x7f8fd0, 1.6));
+    const sun = new THREE.DirectionalLight(0xfff2dd, 1.6);
+    sun.position.set(12, 30, 8);
+    s.add(sun);
+    s.add(this.arenaGroup);
+
+    // floating island under the arena
+    const island = new THREE.Mesh(new THREE.ConeGeometry(ARENA.radius + 4, 18, 9), new THREE.MeshToonMaterial({ color: 0x8a6a4f }));
+    island.rotation.x = Math.PI;
+    island.position.y = -9.3;
+    s.add(island);
+    const grass = new THREE.Mesh(new THREE.CylinderGeometry(ARENA.radius + 4, ARENA.radius + 4, 0.6, 9), new THREE.MeshToonMaterial({ color: 0x7fd36b }));
+    grass.position.y = -0.31;
+    s.add(grass);
+    // clouds
+    const cloudMat = new THREE.MeshToonMaterial({ color: 0xffffff });
+    for (let i = 0; i < 14; i++) {
+      const g = new THREE.Group();
+      for (let j = 0; j < 4; j++) {
+        const b = new THREE.Mesh(new THREE.IcosahedronGeometry(2 + Math.random() * 2, 0), cloudMat);
+        b.position.set(j * 2.5, Math.random() * 1.5, Math.random() * 2);
+        g.add(b);
+      }
+      const a = (i / 14) * Math.PI * 2;
+      const r = 55 + Math.random() * 40;
+      g.position.set(Math.cos(a) * r, -10 + Math.random() * 35, Math.sin(a) * r);
+      s.add(g);
+    }
+  }
+
+  private buildArena(colA: number, colB: number) {
+    const g = this.arenaGroup;
+    g.clear();
+    this.goalMeshes = [];
+    const R = ARENA.radius;
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(R, 64), new THREE.MeshToonMaterial({ color: 0xe9e4ff }));
+    floor.rotation.x = -Math.PI / 2;
+    g.add(floor);
+    // team-tinted halves = repair zones
+    for (const [col, start] of [[colA, Math.PI / 2], [colB, -Math.PI / 2]] as const) {
+      const half = new THREE.Mesh(new THREE.CircleGeometry(R - 0.3, 48, start, Math.PI),
+        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.16 }));
+      half.rotation.x = -Math.PI / 2;
+      half.position.y = 0.01;
+      g.add(half);
+    }
+    const lineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    for (const r of [6, R - 0.15]) {
+      const ring = new THREE.Mesh(new THREE.RingGeometry(r - 0.12, r, 64), lineMat);
+      ring.rotation.x = -Math.PI / 2; ring.position.y = 0.02; g.add(ring);
+    }
+    const mid = new THREE.Mesh(new THREE.PlaneGeometry(0.24, R * 2), lineMat);
+    mid.rotation.x = -Math.PI / 2; mid.position.y = 0.02; g.add(mid);
+
+    const wall = new THREE.Mesh(new THREE.CylinderGeometry(R, R, ARENA.height, 64, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.08, side: THREE.DoubleSide, depthWrite: false }));
+    wall.position.y = ARENA.height / 2;
+    g.add(wall);
+    const rimMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6 });
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(R, 0.12, 6, 96), rimMat);
+    rim.rotation.x = Math.PI / 2; rim.position.y = ARENA.height; g.add(rim);
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const rib = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, ARENA.height, 5), rimMat);
+      rib.position.set(Math.cos(a) * R, ARENA.height / 2, Math.sin(a) * R);
+      g.add(rib);
+    }
+
+    // goal rings: team 0 defends -x, team 1 defends +x
+    for (const [x, col] of [[-ARENA.goalX, colA], [ARENA.goalX, colB]] as const) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(ARENA.ringR, ARENA.ringTube, 12, 48),
+        new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.6 }));
+      ring.position.set(x, ARENA.goalY, 0);
+      ring.rotation.y = Math.PI / 2;
+      g.add(ring);
+      this.goalMeshes.push(ring);
+      const film = new THREE.Mesh(new THREE.CircleGeometry(ARENA.ringR, 40),
+        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false }));
+      film.position.copy(ring.position); film.rotation.y = Math.PI / 2; g.add(film);
+      const poleH = ARENA.goalY - ARENA.ringR;
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.4, poleH, 8), new THREE.MeshToonMaterial({ color: 0xffffff }));
+      pole.position.set(x, poleH / 2, 0);
+      g.add(pole);
+    }
+  }
+
+  private resize() {
+    const w = innerWidth, h = innerHeight;
+    this.renderer.setSize(w, h);
+    this.camera.aspect = w / h;
+    this.camera.fov = w < h ? 80 : 62;
+    this.camera.updateProjectionMatrix();
+  }
+
+  // ---------------------------------------------------------------- match flow
+  start(setup: MatchSetup) {
+    this.setup = setup;
+    for (const d of this.drones) this.scene.remove(d.group);
+    for (const m of this.shadows.values()) this.scene.remove(m);
+    this.shadows.clear();
+    this.drones = [];
+    this.teams = [[], []];
+    const fa = FACTIONS[setup.player], fb = FACTIONS[setup.enemy];
+    this.buildArena(fa.color, fb.color);
+    const shadowGeo = new THREE.CircleGeometry(DRONE_R * 0.9, 20);
+    for (const team of [0, 1] as const) {
+      for (let slot = 0; slot < 3; slot++) {
+        const d = new Drone(team === 0 ? fa : fb, team, slot === 0 ? 'striker' : 'guard', slot);
+        this.drones.push(d);
+        this.teams[team].push(d);
+        this.scene.add(d.group);
+        const sh = new THREE.Mesh(shadowGeo, new THREE.MeshBasicMaterial({ color: 0x1a1640, transparent: true, opacity: 0.3, depthWrite: false }));
+        sh.rotation.x = -Math.PI / 2;
+        this.scene.add(sh);
+        this.shadows.set(d, sh);
+      }
+    }
+    this.hud.setTeams(this.teams[0], this.teams[1]);
+    this.score = [0, 0];
+    this.half = 1;
+    this.golden = false;
+    this.clock = HALF_SECONDS;
+    this.tactic = 'balanced';
+    this.setControlled(this.teams[0][0]);
+    this.kickoff(true);
+    this.hud.show(true);
+  }
+
+  private kickoff(fullRepair: boolean) {
+    const spots = [[-11, 6, 0], [-7, 5, -6], [-7, 5, 6]];
+    for (const d of this.drones) {
+      if (fullRepair) d.resetFull();
+      else { d.fallen = false; d.vel.set(0, 0, 0); d.body.rotation.set(0, 0, 0); d.invuln = 0; }
+      const [x, y, z] = spots[d.slot];
+      const s = d.team === 0 ? 1 : -1;
+      d.pos.set(x * s, y, z * s);
+      d.prevPos.copy(d.pos);
+      d.yaw = d.team === 0 ? Math.PI / 2 : -Math.PI / 2;
+    }
+    this.camYaw = Math.PI / 2;
+    this.setState('countdown');
+  }
+
+  private setState(s: State) { this.state = s; this.stateTime = 0; }
+
+  private setControlled(d: Drone) {
+    if (this.controlled) this.controlled.controlled = false;
+    this.controlled = d;
+    d.controlled = true;
+  }
+
+  private switchMate() {
+    const team = this.teams[0];
+    const i = team.indexOf(this.controlled);
+    for (let k = 1; k <= 3; k++) {
+      const n = team[(i + k) % 3];
+      if (!n.fallen) { this.setControlled(n); return; }
+    }
+  }
+
+  togglePause() {
+    if (this.state === 'paused') { this.state = this.resumeState; this.onPause(false); }
+    else if (this.state !== 'idle' && this.state !== 'end') { this.resumeState = this.state; this.state = 'paused'; this.onPause(true); }
+  }
+
+  quit() { this.setState('idle'); this.hud.show(false); }
+
+  // ---------------------------------------------------------------- loop
+  private frame = (now: number) => {
+    requestAnimationFrame(this.frame);
+    const dt = Math.min(0.05, (now - this.last) / 1000);
+    this.last = now;
+    if (this.state !== 'paused') this.t += dt;
+    this.step(dt);
+    this.renderer.render(this.scene, this.camera);
+  };
+
+  private step(dt: number) {
+    const inp = this.input.read(dt);
+    if (this.state === 'idle') { this.idleCamera(dt); return; }
+    if (inp.pause) this.togglePause();
+    if (this.state === 'paused' || this.state === 'end') { this.updateCamera(dt, inp.camDelta, true); return; }
+    this.stateTime += dt;
+
+    if (inp.switchMate) this.switchMate();
+    if (inp.tactic) this.tactic = TACTICS[(TACTICS.indexOf(this.tactic) + 1) % 3];
+    if (inp.tacticPick) this.tactic = TACTICS[inp.tacticPick - 1];
+
+    const live = this.state === 'play' || this.state === 'goal';
+    if (this.state === 'countdown') {
+      const n = 3 - Math.floor(this.stateTime);
+      if (n !== this.lastCount && n > 0) { this.hud.banner(String(n), this.golden ? '黃金進球：先得分者獲勝' : '', 0.9); sfx.beep(); }
+      this.lastCount = n;
+      if (this.stateTime >= 3) { this.setState('play'); this.hud.banner('開始！', '', 0.8); sfx.whistle(); this.lastCount = -1; }
+    }
+
+    if (live) {
+      this.buildPlayerControl(inp);
+      const aim = DIFFICULTY[this.setup.difficulty].aim;
+      for (const team of [0, 1] as const) {
+        const view: TeamView = {
+          mates: this.teams[team], foes: this.teams[1 - team], attackSign: team === 0 ? 1 : -1,
+          tactic: team === 0 ? this.tactic : 'balanced',
+        };
+        for (const d of this.teams[team]) {
+          if (d.fallen || (d === this.controlled && !DEMO)) continue;
+          const a = team === 0 ? 0.85 : aim;
+          if (d.role === 'striker') thinkStriker(d, view, a); else thinkGuard(d, view, a);
+        }
+      }
+      const enemyMul = DIFFICULTY[this.setup.difficulty].speed;
+      for (const d of this.drones) {
+        const ctl: Control = this.state === 'goal' ? this.idleCtl : d === this.controlled && !DEMO ? this.playerCtl : d.ai;
+        const wasDash = d.dashCd;
+        integrate(d, ctl, dt, d.team === 1 ? enemyMul : d === this.controlled ? 1 : 0.92);
+        if (d.dashCd > wasDash && d.controlled) sfx.dash();
+        if (!d.fallen && ctl.skill && this.state === 'play') this.useSkill(d, ctl);
+      }
+      for (let it = 0; it < 2; it++) this.collideDrones();
+      for (const d of this.drones) { this.collideArena(d); this.collideGoals(d); }
+      for (const d of this.drones) {
+        if (!d.fallen && d.balance >= MAX_BALANCE) this.fall(d);
+        else if (d.fallen && d.repair <= 0) this.respawn(d);
+      }
+      if (this.state === 'play') this.checkGoals();
+      if (this.state === 'play') {
+        this.clock -= dt;
+        if (this.clock <= 0) this.endPeriod();
+      }
+    }
+
+    if (this.state === 'goal' && this.stateTime > 2.6) {
+      if (this.golden) this.finish();
+      else this.kickoff(false);
+    }
+    if (this.state === 'halftime' && this.stateTime > 3) this.kickoff(true);
+
+    if (this.switchDelay >= 0) {
+      this.switchDelay -= dt;
+      if (this.switchDelay < 0) this.switchMate();
+    }
+
+    this.updateFx(dt);
+    for (const d of this.drones) {
+      d.syncVisual(dt, this.t);
+      const sh = this.shadows.get(d)!;
+      sh.position.set(d.pos.x, 0.03, d.pos.z);
+      const h = Math.max(0, d.pos.y);
+      (sh.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.clamp(0.45 - h * 0.025, 0.08, 0.45);
+      sh.scale.setScalar(1 + h * 0.03);
+    }
+    for (const g of this.goalMeshes) g.rotation.x += dt * 0.6;
+    this.updateCamera(dt, inp.camDelta, inp.camInputRecent, inp);
+    this.hud.update(dt, {
+      score: this.score, clock: this.clock, half: this.half, golden: this.golden,
+      controlled: this.controlled, tactic: this.tactic, drones: this.drones,
+    });
+  }
+  private lastCount = -1;
+
+  private buildPlayerControl(inp: ReturnType<Input['read']>) {
+    const c = this.playerCtl;
+    const f = new THREE.Vector3(Math.sin(this.camYaw), 0, Math.cos(this.camYaw));
+    const r = new THREE.Vector3(-Math.cos(this.camYaw), 0, Math.sin(this.camYaw));
+    c.dir.copy(f).multiplyScalar(inp.mz).addScaledVector(r, inp.mx);
+    c.up = inp.up;
+    c.holdAlt = inp.up === 0;
+    c.dash = inp.dash;
+    c.skill = inp.skill;
+    const d = this.controlled;
+    // altitude assist: line the striker up with the enemy ring when attacking it
+    if (this.setup.assist && c.holdAlt && d.role === 'striker') {
+      const toGoal = ARENA.goalX - d.pos.x;
+      if (toGoal > 0 && toGoal < 14) {
+        c.holdAlt = false;
+        c.up = THREE.MathUtils.clamp((ARENA.goalY - d.pos.y) * 0.9 - d.vel.y * 0.2, -1, 1);
+      }
+    }
+  }
+
+  private useSkill(d: Drone, c: Control) {
+    if (d.skillCd > 0) return;
+    d.skillCd = d.skillCooldown;
+    if (d.controlled || d.team === 0) sfx.skill();
+    const id = d.faction.id;
+    const col = d.faction.color;
+    if (id === 'cat') {
+      const dir = c.dir.lengthSq() > 0.01 ? c.dir.clone().normalize() : d.facing();
+      this.spawnFx(d.pos, col, 1.2, 0.35);
+      d.pos.addScaledVector(dir, 6);
+      d.prevPos.copy(d.pos); // a blink never counts as passing through a ring
+      d.invuln = Math.max(d.invuln, 0.3);
+      this.spawnFx(d.pos, col, 1.2, 0.35);
+    } else if (id === 'bird') {
+      d.boost = 2.5;
+      for (const m of this.teams[d.team]) if (m !== d && !m.fallen && m.pos.distanceTo(d.pos) < 7) m.boost = Math.max(m.boost, 1.5);
+      this.spawnFx(d.pos, col, 7, 0.5);
+    } else if (id === 'shiba') {
+      for (const f of this.teams[1 - d.team]) {
+        if (f.fallen) continue;
+        const n = f.pos.clone().sub(d.pos);
+        const dist = n.length();
+        if (dist < 7 && dist > 0.01) {
+          f.vel.addScaledVector(n.normalize(), 12);
+          f.addImbalance(18);
+        }
+      }
+      this.spawnFx(d.pos, col, 7, 0.45);
+    } else {
+      for (const m of this.teams[d.team]) {
+        if (m.pos.distanceTo(d.pos) > 9) continue;
+        if (m.fallen) m.repair -= 1.5;
+        else m.balance = Math.max(0, m.balance - 45);
+      }
+      this.spawnFx(d.pos, col, 9, 0.6);
+    }
+  }
+
+  private fall(d: Drone) {
+    d.fallen = true;
+    d.repair = d.faction.repairTime;
+    d.vel.y = 3;
+    d.tumble.set((Math.random() - 0.5) * 14, 0, (Math.random() - 0.5) * 14);
+    sfx.fall();
+    this.spawnFx(d.pos, 0xffffff, 2.2, 0.4);
+    if (d.controlled) this.switchDelay = 0.6;
+  }
+
+  private respawn(d: Drone) {
+    const s = d.team === 0 ? -1 : 1;
+    d.resetFull();
+    d.pos.set(s * (ARENA.goalX - 5), ARENA.goalY, (d.slot - 1) * 3);
+    d.prevPos.copy(d.pos);
+    d.invuln = 1.5;
+    if (d.team === 0) sfx.respawn();
+  }
+
+  private checkGoals() {
+    for (const team of [0, 1] as const) {
+      const d = this.teams[team][0];
+      if (d.fallen) continue;
+      const s = team === 0 ? 1 : -1;
+      const gx = ARENA.goalX * s;
+      if ((d.prevPos.x - gx) * s < 0 && (d.pos.x - gx) * s >= 0 && Math.hypot(d.pos.y - ARENA.goalY, d.pos.z) < ARENA.ringR) {
+        this.score[team]++;
+        this.setState('goal');
+        sfx.goal();
+        this.spawnFx(new THREE.Vector3(gx, ARENA.goalY, 0), d.faction.color, 6, 0.8);
+        this.hud.banner('GOAL!', `${d.faction.name} 得分`, 2.4);
+        return;
+      }
+    }
+  }
+
+  private endPeriod() {
+    sfx.whistle();
+    if (this.golden) { this.finish(); return; }
+    if (this.half === 1) {
+      this.half = 2;
+      this.clock = HALF_SECONDS;
+      this.setState('halftime');
+      this.hud.banner('上半場結束', '全隊無人機完全修復', 3);
+      for (const d of this.drones) d.resetFull();
+      return;
+    }
+    if (this.score[0] === this.score[1]) {
+      this.golden = true;
+      this.clock = GOLDEN_SECONDS;
+      this.setState('halftime');
+      this.hud.banner('平手！', '進入黃金進球延長賽', 3);
+      return;
+    }
+    this.finish();
+  }
+
+  private finish() {
+    this.setState('end');
+    this.onEnd({ score: [...this.score], setup: this.setup });
+  }
+
+  // ---------------------------------------------------------------- physics
+  private collideDrones() {
+    const ds = this.drones;
+    for (let i = 0; i < ds.length; i++) {
+      for (let j = i + 1; j < ds.length; j++) {
+        const a = ds[i], b = ds[j];
+        if (a.fallen || b.fallen) continue;
+        const n = b.pos.clone().sub(a.pos);
+        const dist = n.length();
+        const min = DRONE_R * 2;
+        if (dist >= min || dist < 1e-4) continue;
+        n.divideScalar(dist);
+        const ma = a.mass, mb = b.mass;
+        const overlap = min - dist;
+        a.pos.addScaledVector(n, -overlap * (mb / (ma + mb)));
+        b.pos.addScaledVector(n, overlap * (ma / (ma + mb)));
+        const rv = a.vel.clone().sub(b.vel).dot(n);
+        if (rv <= 0) continue;
+        const j0 = (1.6 * rv) / (1 / ma + 1 / mb);
+        a.vel.addScaledVector(n, -j0 / ma);
+        b.vel.addScaledVector(n, j0 / mb);
+        if (a.team !== b.team && rv > 2) {
+          const k = 4.2;
+          b.addImbalance(rv * (ma / (ma + mb)) * 2 * k * 0.5 * (a.dashTime > 0 ? 1.7 : 1));
+          a.addImbalance(rv * (mb / (ma + mb)) * 2 * k * 0.5 * (b.dashTime > 0 ? 1.7 : 1));
+          if (a.controlled || b.controlled || rv > 8) sfx.hit(rv);
+          if (rv > 7) this.spawnFx(a.pos.clone().addScaledVector(n, DRONE_R), 0xffffff, 1.4, 0.25);
+        }
+      }
+    }
+  }
+
+  private collideArena(d: Drone) {
+    const R = ARENA.radius - DRONE_R;
+    const r = Math.hypot(d.pos.x, d.pos.z);
+    if (r > R) {
+      const nx = d.pos.x / r, nz = d.pos.z / r;
+      d.pos.x = nx * R; d.pos.z = nz * R;
+      const vn = d.vel.x * nx + d.vel.z * nz;
+      if (vn > 0) {
+        d.vel.x -= nx * vn * 1.6; d.vel.z -= nz * vn * 1.6;
+        if (vn > 7) d.addImbalance((vn - 7) * 2.5);
+      }
+    }
+    if (d.fallen) return;
+    const top = ARENA.height - DRONE_R;
+    if (d.pos.y > top) { d.pos.y = top; if (d.vel.y > 0) d.vel.y *= -0.5; }
+    const floor = 1.1;
+    if (d.pos.y < floor) { d.pos.y = floor; if (d.vel.y < 0) d.vel.y = 0; }
+  }
+
+  private collideGoals(d: Drone) {
+    const tube = ARENA.ringTube + DRONE_R * (d.fallen ? 0.6 : 1);
+    for (const gx of [-ARENA.goalX, ARENA.goalX]) {
+      // torus: closest point on the ring's centre circle (circle lies in the y-z plane)
+      const vy = d.pos.y - ARENA.goalY, vz = d.pos.z;
+      const l = Math.hypot(vy, vz);
+      const qy = l > 1e-4 ? vy / l : 1, qz = l > 1e-4 ? vz / l : 0;
+      const cx = gx, cy = ARENA.goalY + qy * ARENA.ringR, cz = qz * ARENA.ringR;
+      this.pushOut(d, cx, cy, cz, tube);
+      // pole
+      const poleTop = ARENA.goalY - ARENA.ringR;
+      if (d.pos.y < poleTop) this.pushOut(d, gx, d.pos.y, 0, 0.35 + DRONE_R);
+    }
+  }
+
+  private pushOut(d: Drone, x: number, y: number, z: number, min: number) {
+    const dx = d.pos.x - x, dy = d.pos.y - y, dz = d.pos.z - z;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist >= min || dist < 1e-5) return;
+    const nx = dx / dist, ny = dy / dist, nz = dz / dist;
+    d.pos.x = x + nx * min; d.pos.y = y + ny * min; d.pos.z = z + nz * min;
+    const vn = d.vel.x * nx + d.vel.y * ny + d.vel.z * nz;
+    if (vn < 0) {
+      d.vel.x -= nx * vn * 1.5; d.vel.y -= ny * vn * 1.5; d.vel.z -= nz * vn * 1.5;
+      if (vn < -8) d.addImbalance((-vn - 8) * 2);
+    }
+  }
+
+  // ---------------------------------------------------------------- effects & camera
+  private spawnFx(at: THREE.Vector3, color: number, size: number, life: number) {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.5, depthWrite: false }));
+    m.position.copy(at);
+    m.scale.setScalar(0.3);
+    this.scene.add(m);
+    this.fx.push({ mesh: m, life, max: life, grow: size });
+  }
+
+  private updateFx(dt: number) {
+    this.fx = this.fx.filter((f) => {
+      f.life -= dt;
+      const k = 1 - f.life / f.max;
+      f.mesh.scale.setScalar(0.3 + k * f.grow);
+      (f.mesh.material as THREE.MeshBasicMaterial).opacity = 0.5 * (1 - k);
+      if (f.life <= 0) {
+        this.scene.remove(f.mesh);
+        f.mesh.geometry.dispose();
+        (f.mesh.material as THREE.Material).dispose();
+        return false;
+      }
+      return true;
+    });
+  }
+
+  private idleCamera(dt: number) {
+    this.t += dt;
+    const a = this.t * 0.08;
+    this.camera.position.set(Math.cos(a) * 38, 14, Math.sin(a) * 38);
+    this.camera.lookAt(0, 4, 0);
+  }
+
+  private updateCamera(dt: number, camDelta: number, camRecent: boolean, inp?: ReturnType<Input['read']>) {
+    this.camYaw += camDelta;
+    const d = this.controlled;
+    if (!d) return;
+    if (inp && !camRecent && inp.mz > 0.3 && Math.abs(inp.mz) > Math.abs(inp.mx) && !d.fallen) {
+      const sp = Math.hypot(d.vel.x, d.vel.z);
+      if (sp > 3) {
+        const target = Math.atan2(d.vel.x, d.vel.z);
+        const diff = Math.atan2(Math.sin(target - this.camYaw), Math.cos(target - this.camYaw));
+        this.camYaw += diff * Math.min(1, dt * 1.2);
+      }
+    }
+    const f = new THREE.Vector3(Math.sin(this.camYaw), 0, Math.cos(this.camYaw));
+    const want = d.pos.clone().addScaledVector(f, -8.5);
+    want.y = d.pos.y + 3.4;
+    const r = Math.hypot(want.x, want.z), lim = ARENA.radius + 6;
+    if (r > lim) { want.x *= lim / r; want.z *= lim / r; }
+    want.y = Math.max(1.2, want.y);
+    this.camPos.lerp(want, 1 - Math.exp(-dt * 7));
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(d.pos.x + f.x * 3, d.pos.y + 0.6, d.pos.z + f.z * 3);
+  }
+}

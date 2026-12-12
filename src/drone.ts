@@ -1,0 +1,273 @@
+import * as THREE from 'three';
+import { DRONE_R, Faction, MAX_BALANCE } from './config';
+
+export type Role = 'striker' | 'guard';
+
+/** What a pilot (player input or AI) asks the drone to do this frame. */
+export interface Control {
+  dir: THREE.Vector3; // desired horizontal direction (x,z), length 0..1
+  up: number; // -1..1 vertical
+  holdAlt: boolean; // true = no vertical input, hover in place
+  dash: boolean;
+  skill: boolean;
+}
+
+export const emptyControl = (): Control => ({ dir: new THREE.Vector3(), up: 0, holdAlt: true, dash: false, skill: false });
+
+const toon = (color: number) => new THREE.MeshToonMaterial({ color });
+
+export class Drone {
+  readonly group = new THREE.Group();
+  readonly body = new THREE.Group();
+  private shell: THREE.Mesh;
+  private cage: THREE.Object3D;
+  private strikerMark: THREE.Object3D;
+  private playerMark: THREE.Mesh;
+  private dizzy: THREE.Group;
+
+  pos = new THREE.Vector3();
+  vel = new THREE.Vector3();
+  prevPos = new THREE.Vector3();
+  yaw = 0;
+  balance = 0;
+  sinceHit = 99;
+  fallen = false;
+  repair = 0;
+  invuln = 0;
+  dashCd = 0;
+  dashTime = 0;
+  skillCd = 0;
+  boost = 0;
+  tumble = new THREE.Vector3();
+  controlled = false;
+  ai = emptyControl();
+
+  constructor(
+    readonly faction: Faction,
+    readonly team: 0 | 1,
+    readonly role: Role,
+    readonly slot: number,
+  ) {
+    this.buildAnimal();
+    const shellMat = new THREE.MeshStandardMaterial({
+      color: faction.color, emissive: faction.color, emissiveIntensity: 0.35,
+      transparent: true, opacity: 0.2, depthWrite: false, roughness: 0.2,
+    });
+    this.shell = new THREE.Mesh(new THREE.SphereGeometry(DRONE_R, 32, 20), shellMat);
+    this.cage = this.buildCage();
+    this.group.add(this.body, this.shell, this.cage);
+
+    // Striker: golden star floating above. Player: white arrow.
+    const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.22), new THREE.MeshBasicMaterial({ color: 0xffe066 }));
+    star.position.y = DRONE_R + 0.45;
+    this.strikerMark = star;
+    star.visible = role === 'striker';
+    this.playerMark = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.4, 3), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    this.playerMark.rotation.x = Math.PI;
+    this.playerMark.position.y = DRONE_R + (role === 'striker' ? 1.05 : 0.6);
+    this.group.add(star, this.playerMark);
+
+    this.dizzy = new THREE.Group();
+    for (let i = 0; i < 3; i++) {
+      const s = new THREE.Mesh(new THREE.OctahedronGeometry(0.09), new THREE.MeshBasicMaterial({ color: 0xffe066 }));
+      const a = (i / 3) * Math.PI * 2;
+      s.position.set(Math.cos(a) * 0.45, 0, Math.sin(a) * 0.45);
+      this.dizzy.add(s);
+    }
+    this.dizzy.position.y = 0.75;
+    this.dizzy.visible = false;
+    this.group.add(this.dizzy);
+  }
+
+  // ---- derived stats -------------------------------------------------------
+  get stats() { return this.faction.stats; }
+  get maxSpeed() { return (7 + this.stats.speed * 1.1) * (this.boost > 0 ? 1.45 : 1); }
+  get accelRate() { return (10 + this.stats.accel * 2.4) * (this.boost > 0 ? 1.35 : 1); }
+  get drag() { return 0.9 + this.stats.agility * 0.12; }
+  get mass() { return 0.8 + this.stats.push * 0.1; }
+  get imbalanceMul() { return 1.45 - this.stats.stability * 0.09; }
+  get skillCooldown() { return 9 * (1.3 - this.stats.energy * 0.06); }
+  get name() { return `${this.faction.short}${this.role === 'striker' ? '射手' : '護衛' + this.slot}`; }
+
+  facing(out = new THREE.Vector3()) { return out.set(Math.sin(this.yaw), 0, Math.cos(this.yaw)); }
+
+  addImbalance(amount: number) {
+    if (this.fallen || this.invuln > 0 || amount <= 0) return;
+    this.balance = Math.min(MAX_BALANCE, this.balance + amount * this.imbalanceMul);
+    this.sinceHit = 0;
+  }
+
+  resetFull() {
+    this.balance = 0; this.fallen = false; this.repair = 0; this.invuln = 0;
+    this.dashCd = 0; this.dashTime = 0; this.skillCd = 0; this.boost = 0;
+    this.vel.set(0, 0, 0); this.sinceHit = 99;
+    this.body.rotation.set(0, 0, 0);
+  }
+
+  // ---- visuals ---------------------------------------------------------------
+  syncVisual(dt: number, t: number) {
+    this.group.position.copy(this.pos);
+    const flying = !this.fallen;
+    this.shell.visible = flying;
+    this.cage.visible = flying;
+    this.dizzy.visible = this.fallen;
+    this.playerMark.visible = this.controlled;
+    this.strikerMark.visible = this.role === 'striker';
+    if (flying) {
+      const sp = Math.hypot(this.vel.x, this.vel.z);
+      if (sp > 0.6) {
+        const target = Math.atan2(this.vel.x, this.vel.z);
+        let d = target - this.yaw;
+        d = Math.atan2(Math.sin(d), Math.cos(d));
+        this.yaw += d * Math.min(1, dt * 8);
+      }
+      this.body.rotation.set(Math.min(0.35, sp * 0.02), this.yaw, 0);
+      this.cage.rotation.y += dt * (1.2 + sp * 0.15);
+      // flicker when invulnerable, pulse with imbalance
+      const m = this.shell.material as THREE.MeshStandardMaterial;
+      m.opacity = this.invuln > 0 ? (Math.sin(t * 30) > 0 ? 0.35 : 0.08) : 0.16 + (this.balance / MAX_BALANCE) * 0.25;
+      m.emissiveIntensity = 0.3 + (this.balance / MAX_BALANCE) * 0.9 + (this.boost > 0 ? 0.6 : 0);
+    } else {
+      this.body.rotation.x += this.tumble.x * dt;
+      this.body.rotation.z += this.tumble.z * dt;
+      this.tumble.multiplyScalar(Math.exp(-dt * 1.5));
+      this.dizzy.rotation.y += dt * 4;
+    }
+    this.strikerMark.rotation.y += dt * 2;
+    this.playerMark.position.y = DRONE_R + (this.role === 'striker' ? 1.05 : 0.6) + Math.sin(t * 5) * 0.06;
+  }
+
+  private buildCage(): THREE.Object3D {
+    const g = new THREE.Group();
+    const mat = new THREE.LineBasicMaterial({ color: this.faction.color, transparent: true, opacity: 0.75 });
+    const ringMat = new THREE.MeshBasicMaterial({ color: this.faction.color });
+    const id = this.faction.id;
+    if (id === 'hamster') {
+      // gear-wheel rings
+      for (const rot of [0, Math.PI / 2]) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(DRONE_R * 1.02, 0.035, 6, 24), ringMat);
+        ring.rotation.y = rot;
+        g.add(ring);
+      }
+    } else {
+      const detail = id === 'cat' ? 1 : 0;
+      const geo = id === 'shiba' ? new THREE.DodecahedronGeometry(DRONE_R * 1.03) : new THREE.IcosahedronGeometry(DRONE_R * 1.02, detail);
+      g.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), mat));
+    }
+    // equatorial bumper ring (real drone-soccer cages have one)
+    const eq = new THREE.Mesh(new THREE.TorusGeometry(DRONE_R * 1.04, 0.05, 6, 32), ringMat);
+    eq.rotation.x = Math.PI / 2;
+    g.add(eq);
+    return g;
+  }
+
+  private buildAnimal() {
+    const f = this.faction;
+    const fur = toon(f.fur);
+    const white = toon(0xfff6ea);
+    const black = new THREE.MeshBasicMaterial({ color: 0x1b1b1f });
+    const pink = toon(0xff9fb0);
+    const b = this.body;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.52, 20, 16), fur);
+    b.add(head);
+    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z); m.scale.set(sx, sy, sz); b.add(m); return m;
+    };
+    const eye = new THREE.SphereGeometry(0.075, 10, 8);
+    add(eye, black, -0.18, 0.1, 0.46);
+    add(eye, black, 0.18, 0.1, 0.46);
+    const shine = new THREE.SphereGeometry(0.025, 6, 6);
+    const shineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    add(shine, shineMat, -0.16, 0.13, 0.53);
+    add(shine, shineMat, 0.2, 0.13, 0.53);
+
+    if (f.id === 'cat') {
+      const ear = new THREE.ConeGeometry(0.15, 0.3, 4);
+      add(ear, fur, -0.3, 0.45, 0).rotation.z = 0.4;
+      add(ear, fur, 0.3, 0.45, 0).rotation.z = -0.4;
+      add(new THREE.SphereGeometry(0.2, 12, 10), white, 0, -0.1, 0.38, 1.2, 0.8, 0.7);
+      add(new THREE.SphereGeometry(0.045, 8, 6), pink, 0, -0.02, 0.52);
+      // stripes
+      const stripe = new THREE.BoxGeometry(0.06, 0.02, 0.3);
+      for (const x of [-0.1, 0, 0.1]) add(stripe, toon(0xc8661f), x, 0.5, 0.05);
+    } else if (f.id === 'shiba') {
+      const ear = new THREE.ConeGeometry(0.17, 0.3, 3);
+      add(ear, fur, -0.3, 0.44, -0.02).rotation.z = 0.35;
+      add(ear, fur, 0.3, 0.44, -0.02).rotation.z = -0.35;
+      add(new THREE.SphereGeometry(0.24, 12, 10), white, 0, -0.14, 0.36, 1.1, 0.8, 0.9);
+      add(new THREE.SphereGeometry(0.06, 8, 6), black, 0, -0.05, 0.56);
+      const brow = new THREE.SphereGeometry(0.04, 6, 6);
+      add(brow, white, -0.17, 0.24, 0.44);
+      add(brow, white, 0.17, 0.24, 0.44);
+    } else if (f.id === 'hamster') {
+      const ear = new THREE.SphereGeometry(0.13, 10, 8);
+      add(ear, fur, -0.32, 0.4, 0, 1, 1, 0.5);
+      add(ear, fur, 0.32, 0.4, 0, 1, 1, 0.5);
+      add(new THREE.SphereGeometry(0.08, 8, 6), pink, -0.32, 0.4, 0.05, 1, 1, 0.4);
+      add(new THREE.SphereGeometry(0.08, 8, 6), pink, 0.32, 0.4, 0.05, 1, 1, 0.4);
+      const cheek = new THREE.SphereGeometry(0.17, 10, 8);
+      add(cheek, white, -0.3, -0.15, 0.25);
+      add(cheek, white, 0.3, -0.15, 0.25);
+      add(new THREE.SphereGeometry(0.04, 8, 6), pink, 0, -0.02, 0.52);
+    } else {
+      // bird: beak, crest, wings
+      const beak = add(new THREE.ConeGeometry(0.1, 0.28, 8), toon(0xffa62b), 0, -0.04, 0.6);
+      beak.rotation.x = Math.PI / 2;
+      const crest = new THREE.ConeGeometry(0.06, 0.25, 6);
+      add(crest, toon(0x1d7fa3), 0, 0.58, 0.05).rotation.x = -0.3;
+      add(crest, toon(0x1d7fa3), 0, 0.55, -0.1).rotation.x = -0.6;
+      const wing = new THREE.SphereGeometry(0.22, 10, 8);
+      add(wing, toon(0x1d7fa3), -0.48, -0.05, -0.05, 0.35, 0.8, 1);
+      add(wing, toon(0x1d7fa3), 0.48, -0.05, -0.05, 0.35, 0.8, 1);
+      add(new THREE.SphereGeometry(0.25, 12, 10), toon(0xffd9a8), 0, -0.22, 0.28, 1, 0.8, 0.8);
+    }
+  }
+}
+
+/** Cheap per-frame physics for a flying or fallen drone (no ring/drone collisions here). */
+export function integrate(d: Drone, c: Control, dt: number, speedMul: number) {
+  d.prevPos.copy(d.pos);
+  d.invuln = Math.max(0, d.invuln - dt);
+  d.dashCd = Math.max(0, d.dashCd - dt);
+  d.dashTime = Math.max(0, d.dashTime - dt);
+  d.skillCd = Math.max(0, d.skillCd - dt);
+  d.boost = Math.max(0, d.boost - dt);
+  d.sinceHit += dt;
+
+  if (d.fallen) {
+    d.vel.y -= 22 * dt;
+    d.vel.x *= Math.exp(-dt * 1.5);
+    d.vel.z *= Math.exp(-dt * 1.5);
+    d.pos.addScaledVector(d.vel, dt);
+    const floor = DRONE_R * 0.6;
+    if (d.pos.y < floor) { d.pos.y = floor; d.vel.y = Math.abs(d.vel.y) > 3 ? -d.vel.y * 0.3 : 0; }
+    d.repair -= dt;
+    return;
+  }
+
+  if (d.sinceHit > 1.5) d.balance = Math.max(0, d.balance - 7 * dt);
+
+  const acc = d.accelRate * speedMul;
+  d.vel.x += c.dir.x * acc * dt;
+  d.vel.z += c.dir.z * acc * dt;
+  if (c.holdAlt) d.vel.y *= Math.exp(-dt * 5);
+  else d.vel.y += c.up * acc * 0.75 * dt;
+
+  // drag, then cap horizontal speed (dash may exceed for a moment)
+  const k = Math.exp(-d.drag * dt * (c.dir.lengthSq() < 0.01 ? 1.6 : 0.6));
+  d.vel.x *= k; d.vel.z *= k;
+  d.vel.y *= Math.exp(-dt * 1.2);
+  const cap = d.maxSpeed * speedMul * (d.dashTime > 0 ? 1.9 : 1);
+  const hs = Math.hypot(d.vel.x, d.vel.z);
+  if (hs > cap) { const s = cap / hs; d.vel.x *= s; d.vel.z *= s; }
+  const vcap = 9 * speedMul;
+  d.vel.y = THREE.MathUtils.clamp(d.vel.y, -vcap, vcap);
+
+  if (c.dash && d.dashCd <= 0) {
+    const dir = c.dir.lengthSq() > 0.01 ? c.dir.clone().setY(0).normalize() : d.facing();
+    d.vel.addScaledVector(dir, 13);
+    d.dashCd = 1.6; d.dashTime = 0.4;
+  }
+  d.pos.addScaledVector(d.vel, dt);
+}

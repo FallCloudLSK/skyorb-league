@@ -1,0 +1,72 @@
+export type FactionId = 'cat' | 'bird' | 'shiba' | 'hamster';
+
+export interface Stats {
+  speed: number; // 極速
+  accel: number; // 加速
+  agility: number; // 機動
+  stability: number; // 穩定（抗失衡）
+  push: number; // 撞擊力
+  energy: number; // 能量（技能回充）
+}
+
+export interface Faction {
+  id: FactionId;
+  name: string;
+  short: string;
+  color: number; // shield / team colour
+  css: string;
+  fur: number; // animal body colour
+  stats: Stats;
+  skillName: string;
+  skillDesc: string;
+  repairTime: number; // seconds on the repair floor after a fall
+}
+
+export const FACTIONS: Record<FactionId, Faction> = {
+  cat: {
+    id: 'cat', name: '橘喵族', short: '橘喵', color: 0xff8a2a, css: '#ff8a2a', fur: 0xf29a4a,
+    stats: { speed: 6, accel: 7, agility: 8, stability: 4, push: 4, energy: 5 },
+    skillName: '貓步瞬移', skillDesc: '朝前方瞬間移動一段距離', repairTime: 4,
+  },
+  bird: {
+    id: 'bird', name: '翠鳥族', short: '翠鳥', color: 0x19c37d, css: '#19c37d', fur: 0x2aa9c9,
+    stats: { speed: 8, accel: 7, agility: 6, stability: 3, push: 3, energy: 5 },
+    skillName: '順風氣流', skillDesc: '自己與附近隊友短暫加速', repairTime: 5,
+  },
+  shiba: {
+    id: 'shiba', name: '赤柴族', short: '赤柴', color: 0xe8413a, css: '#e8413a', fur: 0xd9783d,
+    stats: { speed: 4, accel: 4, agility: 4, stability: 8, push: 8, energy: 4 },
+    skillName: '汪汪咆哮', skillDesc: '震開附近敵機並造成失衡', repairTime: 5,
+  },
+  hamster: {
+    id: 'hamster', name: '金鼠族', short: '金鼠', color: 0xf2c230, css: '#f2c230', fur: 0xe9b874,
+    stats: { speed: 5, accel: 5, agility: 6, stability: 5, push: 4, energy: 7 },
+    skillName: '維修小無人機', skillDesc: '回復自己與附近隊友的平衡值', repairTime: 5,
+  },
+};
+
+export const FACTION_IDS: FactionId[] = ['cat', 'bird', 'shiba', 'hamster'];
+
+export const ARENA = {
+  radius: 28,
+  height: 16,
+  goalX: 22, // goal rings sit at x = ±goalX
+  goalY: 6,
+  ringR: 2.6,
+  ringTube: 0.32,
+};
+
+export const DRONE_R = 0.9;
+export const HALF_SECONDS = Number(new URLSearchParams(location.search).get('half')) || 180;
+export const GOLDEN_SECONDS = 60;
+export const MAX_BALANCE = 100;
+
+export type Difficulty = 'easy' | 'normal' | 'hard';
+export const DIFFICULTY: Record<Difficulty, { label: string; speed: number; aim: number }> = {
+  easy: { label: '輕鬆', speed: 0.78, aim: 0.6 },
+  normal: { label: '普通', speed: 0.9, aim: 0.8 },
+  hard: { label: '困難', speed: 1.0, aim: 1.0 },
+};
+
+export type Tactic = 'attack' | 'balanced' | 'defend';
+export const TACTIC_LABEL: Record<Tactic, string> = { attack: '全力進攻', balanced: '平衡', defend: '死守球門' };
