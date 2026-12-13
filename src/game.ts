@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { keeperOf, thinkGuard, thinkStriker, TeamView } from './ai';
+import { GoalKind, GOAL_KIND_LABEL, GOAL_KINDS, keeperOf, Scout, thinkGuard, thinkStriker, TeamView } from './ai';
 import { sfx } from './audio';
 import {
   ARENA, ControlMode, CREASE, DIFFICULTY, Difficulty, DRONE_R, FACTIONS, FactionId, GOLDEN_SECONDS, HALF_OVERRIDE, MAX_BALANCE, Tactic, TACTICS, TACTIC_LABEL, ULT_NAME,
@@ -55,6 +55,8 @@ export class Game {
   private teams: [Drone[], Drone[]] = [[], []];
   private shadows = new Map<Drone, THREE.Mesh>();
   private trails = new Trails();
+  /** The AI side's memory of how the player scores (kept between matches, fading). */
+  private scout = new Scout();
   private auras = new Map<Drone, ChargeAura>();
   private holos = new Map<Drone, RepairHolo>();
   private spawnTmp = new THREE.Vector3();
@@ -89,7 +91,7 @@ export class Game {
   private dashCancelled = false;
   private creaseMeshes: THREE.Mesh[] = [];
   /** Per-match stats for automated balance runs (window.__skyorb). */
-  stats = { goals: [] as { team: number; how: string; t: number }[], falls: [0, 0], power: [0, 0], side: [0, 0], expel: [0, 0], clash: 0, broken: [0, 0], skill: [0, 0], ult: [0, 0] };
+  stats = { goals: [] as { team: number; how: string; t: number }[], falls: [0, 0], power: [0, 0], side: [0, 0], expel: [0, 0], clash: 0, broken: [0, 0], skill: [0, 0], ult: [0, 0], pushed: [0, 0] };
   private switchDelay = -1;
   private setup!: MatchSetup;
   private last = performance.now();
@@ -278,9 +280,11 @@ export class Game {
     this.tutShown = -1;
     this.tactic = 'balanced';
     this.foeTactic = 'balanced';
+    this.scout.learn = this.solo || setup.difficulty === 'easy' ? 0 : setup.difficulty === 'normal' ? 0.6 : 1;
+    this.loadScout();
     this.foeTacticT = 10;
     this.holdT = 0;
-    this.stats = { goals: [], falls: [0, 0], power: [0, 0], side: [0, 0], expel: [0, 0], clash: 0, broken: [0, 0], skill: [0, 0], ult: [0, 0] };
+    this.stats = { goals: [], falls: [0, 0], power: [0, 0], side: [0, 0], expel: [0, 0], clash: 0, broken: [0, 0], skill: [0, 0], ult: [0, 0], pushed: [0, 0] };
     (window as unknown as { __skyorb: Game }).__skyorb = this;
     this.tracking = setup.tracking;
     this.trackOffset = 0;
@@ -415,6 +419,7 @@ export class Game {
         const view: TeamView = {
           mates: this.teams[team], foes: this.teams[1 - team], attackSign: team === 0 ? 1 : -1,
           tactic: team === 0 && !DEMO ? this.tactic : team === 0 ? this.demoTactic : this.foeTactic,
+          scout: team === 1 ? this.scout : undefined,
         };
         for (const d of this.teams[team]) {
           if (d.fallen || (d === this.controlled && !DEMO)) continue;
@@ -672,9 +677,16 @@ export class Game {
   private pickTactic(lead: number): Tactic {
     if (this.setup.difficulty === 'easy') return 'balanced';
     const late = this.setup.format === 'score' ? this.phase !== 'normal' || this.elapsed > 140 : this.golden || ((this.half === 2 || this.setup.format === 'quick') && this.clock < 45);
-    const w: Record<Tactic, number> = { balanced: 3, attack: 1, press: 0.7, defend: 0.8 };
-    if (lead >= 2 || (lead >= 1 && late)) { w.defend = 3; w.attack = 0.3; w.press = 0.3; }
-    if (lead <= -1 && late) { w.attack = 3; w.press = 2.5; w.defend = 0; }
+    // all-out plans only make sense when chasing the game late; otherwise mostly hold shape
+    const w: Record<Tactic, number> = { balanced: 3, attack: 0.6, press: 0.3, defend: 1 };
+    if (lead >= 2 || (lead >= 1 && late)) { w.defend = 3; w.attack = 0.2; w.press = 0.1; }
+    if (lead <= -1 && late) { w.attack = 3; w.press = 2; w.defend = 0; }
+    else if (lead <= -2) { w.attack = 1.5; w.press = 0.6; }
+    // learned: conceding into an empty goal or by waiting out the keeper calls for two at the back
+    const sc = this.scout;
+    w.defend += 2 * sc.get('open') + 1.5 * sc.get('wait');
+    w.attack *= 1 - 0.7 * sc.get('open');
+    w.press *= 1 - 0.8 * sc.get('open');
     let r = Math.random() * TACTICS.reduce((a, t) => a + w[t], 0);
     for (const t of TACTICS) { r -= w[t]; if (r <= 0) return t; }
     return 'balanced';
@@ -774,6 +786,21 @@ export class Game {
     if (d.controlled && this.setup.mode === 'team') this.switchDelay = 0.6;
   }
 
+  private loadScout() {
+    try {
+      const w = JSON.parse(localStorage.getItem('skyorb-scout-v1') ?? '{}');
+      for (const g of GOAL_KINDS) this.scout.w[g] = Math.min(1, Math.max(0, Number(w[g]) || 0));
+    } catch { /* fresh */ }
+    this.scout.carryOver();
+  }
+
+  private saveScout() {
+    try { localStorage.setItem('skyorb-scout-v1', JSON.stringify(this.scout.w)); } catch { /* ignore */ }
+  }
+
+  /** Snapshot for telemetry and the end screen. */
+  get scoutWeights() { return { ...this.scout.w }; }
+
   private spawnPoint(d: Drone, out: THREE.Vector3) {
     const s = d.team === 0 ? -1 : 1;
     return out.set(s * (ARENA.goalX - 5), ARENA.goalY, (d.slot - 1) * 3);
@@ -804,9 +831,18 @@ export class Game {
         }
         const how = d.power > 0 ? 'power' : d.sinceSide < 1.2 ? 'feint' : d.dashTime > 0 ? 'dash' : 'fly';
         const keeper = keeperOf(this.teams[1 - team], gx);
+        // 烏龍球: an enemy guard knocked the striker in from behind in the last moment
+        const kb = d.knockedBy;
+        const pushed = !!kb && kb.team !== team && kb.role === 'guard' && this.t - d.knockedT < 0.7 && d.knockedX * s > 0.5;
+        if (pushed) this.stats.pushed[team]++;
         const defT = team === 0 ? this.foeTactic : this.demoTactic;
         this.stats.goals.push({ team, how: how + (keeper ? (keeper.braced ? '+keeper' : keeper.creaseLock ? '+locked' : '+guard') : '+open') + '/' + defT + '/down' + this.teams[1 - team].filter((x) => x.fallen && x.role === 'guard').length, t: Math.round(this.t) });
-        this.onEvent('goal', this.mt(), team, how + (keeper ? (keeper.braced ? '+keeper' : '+guard') : '+open'), d.controlled ? 1 : 0);
+        this.onEvent('goal', this.mt(), team, how + (keeper ? (keeper.braced ? '+keeper' : '+guard') : '+open') + (pushed ? '+pushed' : ''), d.controlled ? 1 : 0);
+        if (team === 0) {
+          const kind: GoalKind = !keeper ? 'open' : how === 'power' ? 'power' : how === 'feint' ? 'feint' : keeper.creaseLock || keeper.creaseFuel < 0.3 ? 'wait' : 'direct';
+          if (this.scout.saw(kind)) setTimeout(() => this.hud.toast(`敵方開始提防你的「${GOAL_KIND_LABEL[kind]}」`, 3), 2600);
+          this.saveScout();
+        }
         for (const m of this.teams[1 - team]) m.ult = Math.min(100, m.ult + 12); // the side that conceded gets a little back
         this.setState('goal');
         sfx.goal();
@@ -991,6 +1027,7 @@ export class Game {
         a.vel.addScaledVector(n, -j0 / ma);
         b.vel.addScaledVector(n, j0 / mb);
         if (a.team !== b.team && rv > 2) {
+          a.knockedBy = b; a.knockedT = this.t; a.knockedX = -n.x; b.knockedBy = a; b.knockedT = this.t; b.knockedX = n.x;
           const rvc = Math.min(rv, 16);
           const k = 2.6;
           const fury = (x: Drone) => (x.faction.id === 'shiba' && x.ultTime > 0 ? 1.5 : 1); // 赤焰鬥魂

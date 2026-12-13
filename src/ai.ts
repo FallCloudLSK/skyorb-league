@@ -10,6 +10,57 @@ export interface TeamView {
   foes: Drone[];
   attackSign: 1 | -1; // +1 attacks the +x goal
   tactic: Tactic;
+  /** What this side has learned about how the other side scores (defence adapts to it). */
+  scout?: Scout;
+}
+
+// ---------------------------------------------------------------- scouting
+/** How the opponent has been scoring: power = 蓄力射門, feint = 側閃, wait = keeper timed out, open = empty goal, direct = flew/dashed past. */
+export type GoalKind = 'power' | 'feint' | 'wait' | 'open' | 'direct';
+export const GOAL_KINDS: GoalKind[] = ['power', 'feint', 'wait', 'open', 'direct'];
+export const GOAL_KIND_LABEL: Record<GoalKind, string> = {
+  power: '蓄力射門', feint: '側閃假動作', wait: '等守門員禁區超時', open: '空門', direct: '直線突破',
+};
+
+/**
+ * Each weight is 0..1: how much the defence leans toward stopping that kind of goal.
+ * It grows with every goal of that kind and slowly fades, so repeating one trick gets harder
+ * while switching tricks works. `learn` scales it by difficulty (easy never adapts).
+ */
+export class Scout {
+  w: Record<GoalKind, number> = { power: 0, feint: 0, wait: 0, open: 0, direct: 0 };
+  constructor(public learn = 1) {}
+  /** Returns true the first time a kind becomes the defence's focus (for a HUD hint). */
+  saw(k: GoalKind): boolean {
+    if (this.learn <= 0) return false;
+    const before = this.w[k];
+    for (const g of GOAL_KINDS) if (g !== k) this.w[g] *= 0.85;
+    this.w[k] = Math.min(1, before + 0.4 * this.learn);
+    return before < 0.5 && this.w[k] >= 0.5;
+  }
+  /** Between matches the memory fades but does not vanish. */
+  carryOver() { for (const g of GOAL_KINDS) this.w[g] *= 0.6; }
+  get(k: GoalKind) { return this.w[k] * Math.min(1, this.learn * 1.5); }
+}
+
+/**
+ * 烏龍球 guard: ramming the enemy striker from behind when it is lined up with our own ring pushes it
+ * through for them. Returns how strongly this drone should avoid that (0 = not dangerous / easy AI).
+ */
+function ownGoalRisk(d: Drone, f: Drone, ownGoalX: number, aim: number): number {
+  if (f.role !== 'striker' || f.fallen || aim < 0.7) return 0;
+  const og = Math.sign(ownGoalX);
+  const foeToGoal = (ownGoalX - f.pos.x) * og; // > 0: striker is still in front of our ring
+  const reach = aim >= 0.95 ? 13 : 8;
+  if (foeToGoal < -0.5 || foeToGoal > reach) return 0;
+  if (Math.hypot(f.pos.y - ARENA.goalY, f.pos.z) > ARENA.ringR + (aim >= 0.95 ? 3 : 1.5)) return 0;
+  // the hit would push it toward the ring: we are behind it (farther from our goal) and closing on it
+  tmp.subVectors(f.pos, d.pos);
+  const l = tmp.length();
+  if (l < 0.01) return 0;
+  const push = (tmp.x / l) * og; // 1 = shoving it straight at our ring
+  if (push < 0.35) return 0;
+  return aim >= 0.95 ? 1 : push > 0.6 && foeToGoal < 6 ? 0.8 : 0;
 }
 
 /** Writes steering toward `target` into control `c`. */
@@ -178,20 +229,24 @@ function useSkillAI(d: Drone, v: TeamView, aim: number, theirKeeper: Drone | nul
   }
 }
 
-function foeInOurHalf(v: TeamView) {
+/** Their striker is within `margin` of the halfway line on our side, or already in our half. */
+function foeApproaching(v: TeamView, margin: number) {
   const fs = v.foes.find((f) => f.role === 'striker')!;
-  return !fs.fallen && fs.pos.x * v.attackSign < 2;
+  return !fs.fallen && fs.pos.x * v.attackSign < margin;
 }
 
 type GuardJob = 'keeper' | 'sweeper' | 'escort' | 'clear' | 'screen' | 'hunt';
 
 function guardJob(d: Drone, v: TeamView): GuardJob {
   const other = v.mates.find((m) => m.role === 'guard' && m !== d)!;
+  // never leave the ring empty: if the other guard is down, this one keeps goal
+  if (other.fallen && v.tactic !== 'defend') return foeApproaching(v, 10) ? 'keeper' : d.slot === 1 ? 'keeper' : 'sweeper';
   switch (v.tactic) {
     case 'balanced': return d.slot === 1 ? 'keeper' : 'escort';
-    // the second guard drops back to the goal as soon as their striker crosses into our half
-    case 'attack': return d.slot === 1 ? 'clear' : foeInOurHalf(v) ? 'keeper' : 'screen';
-    case 'press': return d.slot === 1 || !foeInOurHalf(v) ? 'hunt' : 'keeper';
+    // the second guard drops back early, before their striker reaches midfield
+    case 'attack': return d.slot === 1 ? 'clear' : foeApproaching(v, 8) ? 'keeper' : 'screen';
+    // one guard hunts their striker, the other sweeps in front of our ring and takes goal when it comes
+    case 'press': return d.slot === 1 ? 'hunt' : foeApproaching(v, 6) ? 'keeper' : 'sweeper';
     case 'defend': {
       // two guards take turns in the crease: whoever has more crease time keeps goal
       if (other.fallen) return 'keeper';
@@ -211,24 +266,30 @@ export function thinkGuard(d: Drone, v: TeamView, aim: number, dt: number) {
   const foeStriker = v.foes.find((f) => f.role === 'striker')!;
   const myStriker = v.mates.find((m) => m.role === 'striker')!;
   const job = guardJob(d, v);
+  const sc = v.scout;
+  const k = (g: GoalKind) => sc?.get(g) ?? 0;
   const target = new THREE.Vector3();
   let chase: Drone | null = null;
   let lead = 0.25;
 
   // lagged read of where their striker is lining up (a keeper can be wrong-footed by a feint)
   const want = foeStriker.fallen ? tmp.set(0, ARENA.goalY, 0) : tmp.copy(foeStriker.pos);
-  d.smooth.lerp(want, 1 - Math.exp(-dt * (4 + 3 * aim)));
-  const threat = !foeStriker.fallen && Math.abs(foeStriker.pos.x - ownGoalX) < 18;
+  // a keeper that has been beaten by feints reads the striker faster
+  d.smooth.lerp(want, 1 - Math.exp(-dt * (4 + 3 * aim) * (1 + 1.6 * k('feint'))));
+  // a keeper that has been waited out steps in later, keeping crease time for the real shot
+  const threat = !foeStriker.fallen && Math.abs(foeStriker.pos.x - ownGoalX) < 18 - 7 * k('wait');
 
   if (job === 'keeper' || job === 'sweeper') {
     // step out with a little crease time to spare, come back once it has refilled a bit
     const inside = d.braced;
-    const canKeep = job === 'keeper' && !d.creaseLock && d.creaseFuel > (inside ? 0.9 : 2);
+    const canKeep = job === 'keeper' && !d.creaseLock && d.creaseFuel > (inside ? 0.9 : 2 - k('wait'));
     if (canKeep && threat) {
       // in the crease: braced, shading toward the striker's line
       const spot = new THREE.Vector3(ownGoalX + s * 1.0,
         ARENA.goalY + THREE.MathUtils.clamp((d.smooth.y - ARENA.goalY) * 0.7, -1.0, 1.0),
         THREE.MathUtils.clamp(d.smooth.z * 0.7, -1.0, 1.0));
+      // beaten by feints: hold the centre instead of leaning out
+      spot.z *= 1 - 0.6 * k('feint');
       if (foeStriker.pos.distanceTo(spot) < 2.6) chase = foeStriker;
       else target.copy(spot);
     } else {
@@ -262,19 +323,35 @@ export function thinkGuard(d: Drone, v: TeamView, aim: number, dt: number) {
   const inCrease = job === 'keeper' && d.braced;
   let counter = false;
   if (aim > 0.55) {
-    const charger = v.foes.find((f) => !f.fallen && f.charging && f.pos.distanceTo(d.pos) < (inCrease ? 0 : job === 'keeper' || job === 'sweeper' ? 6 : 10));
+    const pw = k('power');
+    const charger = v.foes.find((f) => !f.fallen && f.charging && f.pos.distanceTo(d.pos) < (inCrease ? 0 : (job === 'keeper' || job === 'sweeper' ? 6 : 10) * (1 + 0.6 * pw)));
     if (charger) { chase = charger; lead = 0.1; }
-    // a keeper facing a charging striker winds up too and meets the shot head-on (蓄力對撞)
-    if (inCrease && !foeStriker.fallen && (foeStriker.charging || foeStriker.power > 0) && d.canCharge && aim > 0.75) {
+    // a keeper facing a charging striker winds up too and meets the shot head-on (蓄力對撞);
+    // after conceding charged shots it does this sooner and at lower difficulty
+    if (inCrease && !foeStriker.fallen && (foeStriker.charging || foeStriker.power > 0) && d.canCharge && aim > 0.75 - 0.2 * pw) {
       const dd = foeStriker.pos.distanceTo(d.pos);
-      if (foeStriker.power > 0 && dd < 7 && d.charging) {
+      if (foeStriker.power > 0 && dd < 7 + 2 * pw && d.charging) {
         c.dash = true; c.dashPower = d.charge; c.dashDir = foeStriker.pos.clone().sub(d.pos).normalize();
-      } else if (dd < 13) c.hold = true;
+      } else if (dd < 13 + 5 * pw) c.hold = true;
       counter = true;
     }
   }
   if (chase) target.copy(chase.pos).addScaledVector(chase.vel, lead);
+  // 烏龍球: don't shove their striker through our own ring from behind; get goal-side of it instead
+  const risk = chase ? ownGoalRisk(d, chase, ownGoalX, aim) : 0;
+  if (risk > 0 && chase) {
+    const og = Math.sign(ownGoalX);
+    const side = d.pos.z >= chase.pos.z ? 1 : -1;
+    target.set(chase.pos.x + og * 2.6, ARENA.goalY, chase.pos.z + side * 2.4 * risk);
+    counter = true; // no ram this frame
+    c.hold = false; c.dash = false;
+  }
   const dist = steer(d, target, c, aim);
+  if (risk > 0 && chase) {
+    // swing wide around it: push the steering sideways while we are still behind it
+    tmp.subVectors(chase.pos, d.pos);
+    if (tmp.length() < 4) { c.dir.z += Math.sign(d.pos.z - chase.pos.z || 1) * 0.9; c.dir.x -= Math.sign(ownGoalX) * 0.2; if (c.dir.lengthSq() > 1) c.dir.normalize(); }
+  }
   if (chase && aim > 0.55 && !counter) {
     tmp.subVectors(chase.pos, d.pos).normalize();
     const closing = tmp.x * d.vel.x + tmp.z * d.vel.z;

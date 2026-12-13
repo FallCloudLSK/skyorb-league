@@ -13,7 +13,7 @@ const prefs = tm.loadPrefs();
 game.onEvent = (e, ...a) => tm.event(e, ...a);
 game.onSample = (p) => tm.sample(p);
 game.onFrame = (dt) => tm.frame(dt);
-const counts = () => ({ ...game.stats, goals: game.stats.goals.length });
+const counts = () => ({ ...game.stats, goals: game.stats.goals.length, scout: game.scoutWeights });
 tm.player(prefs, save.played);
 void tm.flush();
 addEventListener('online', () => void tm.flush());
