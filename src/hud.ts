@@ -43,7 +43,7 @@ export class Hud {
     $('name-b').style.color = b[0].faction.css;
     $('ult-name').textContent = ULT_NAME[a[0].faction.id];
     $('btn-ult').title = '大絕';
-    $('bigcount').innerHTML = '';
+    this.bigClear();
     $('actions').style.setProperty('--c', a[0].faction.css);
     $('mk-own').style.setProperty('--c', a[0].faction.css);
     $('mk-foe').style.setProperty('--c', b[0].faction.css);
@@ -131,7 +131,51 @@ export class Hud {
   }
 
   /** 10..1 in huge type: drops in from large, settles, and throws sparks; bigger from 5 down. */
+  private bigToken = 0;
+  private bigTimer = 0;
+
+  /** Clears the big countdown / stage word at once. */
+  bigClear() {
+    this.bigToken++;
+    clearTimeout(this.bigTimer);
+    const box = $('bigcount');
+    box.innerHTML = ''; box.classList.remove('hot');
+  }
+
+  /** "0": drops in like the others, then swells and fades out, leaving the screen clear. */
+  bigZero() {
+    this.bigClear();
+    const box = $('bigcount');
+    const num = document.createElement('b');
+    num.textContent = '0';
+    num.className = 'hot zero';
+    num.style.setProperty('--k', '1.6');
+    box.appendChild(num);
+    const tok = this.bigToken;
+    this.bigTimer = window.setTimeout(() => { if (tok === this.bigToken) box.innerHTML = ''; }, 1000);
+  }
+
+  /** Stage title (延長賽 …): shrinks in from huge, holds, then swells and fades away. */
+  bigWord(text: string, sub = '', delay = 0) {
+    const show = () => {
+      this.bigClear();
+      const box = $('bigcount');
+      const w = document.createElement('div');
+      w.className = 'word';
+      w.innerHTML = `<b></b>${sub ? '<small></small>' : ''}`;
+      w.querySelector('b')!.textContent = text;
+      if (sub) w.querySelector('small')!.textContent = sub;
+      box.appendChild(w);
+      const tok = this.bigToken;
+      this.bigTimer = window.setTimeout(() => { if (tok === this.bigToken) box.innerHTML = ''; }, 2700);
+    };
+    if (delay > 0) { const tok = ++this.bigToken; this.bigTimer = window.setTimeout(() => { if (tok === this.bigToken) show(); }, delay * 1000); }
+    else show();
+  }
+
   bigCount(n: number) {
+    this.bigToken++;
+    clearTimeout(this.bigTimer);
     const box = $('bigcount');
     box.innerHTML = '';
     const hot = n <= 5;

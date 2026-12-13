@@ -1,5 +1,5 @@
 /** Shown on the menu footer and stored with every playtest record. */
-export const VERSION = '0.7.2';
+export const VERSION = '0.7.3';
 export const BUILD_DATE = '2026-12-13';
 
 export type FactionId = 'cat' | 'bird' | 'shiba' | 'hamster';
