@@ -362,7 +362,7 @@ export class Game {
     else if (this.state !== 'idle' && this.state !== 'end') { this.resumeState = this.state; this.state = 'paused'; this.onPause(true); this.onEvent('pause', this.mt()); }
   }
 
-  quit() { this.setState('idle'); this.hud.show(false); document.body.classList.remove('solo'); }
+  quit() { this.setState('idle'); this.hud.show(false); this.hud.bigClear(); document.body.classList.remove('solo'); }
 
   /** Ends practice from the pause menu (counts as finished, not abandoned). */
   endPractice() { if (this.setup?.format === 'practice' && this.state !== 'idle' && this.state !== 'end') this.finish(); }
@@ -915,6 +915,14 @@ export class Game {
     return '決勝球';
   }
 
+  /** A timed stage just ran out: a countdown on screen finishes on "0" and clears. Returns whether it was showing. */
+  private stageEnd(): boolean {
+    const showing = this.lastBig >= 1;
+    if (showing) this.hud.bigZero();
+    this.lastBig = -1;
+    return showing;
+  }
+
   /** Last 10 seconds of every timed stage: big numbers, sparks, and from 5 a growing screen shake. */
   private bigCountdown() {
     const rem = this.remaining();
@@ -936,12 +944,14 @@ export class Game {
       const lead = Math.max(this.score[0], this.score[1]);
       this.target = Math.max(Math.min(SCORE_WIN, lead + 2), lead + 1);
       sfx.whistle();
-      this.hud.banner('3 分鐘到！', `先到 ${this.target} 分獲勝（取消 Deuce）`, 2.2);
+      const z = this.stageEnd();
+      this.hud.bigWord('延長賽', `先到 ${this.target} 分獲勝（取消 Deuce）`, z ? 0.75 : 0);
     } else if (this.phase === 'target' && this.elapsed >= SCORE_T2) {
       sfx.whistle();
+      const z = this.stageEnd();
       if (this.score[0] !== this.score[1]) { this.hud.banner('時間到！', '', 1.5); this.finish(); return; }
       this.phase = 'sudden';
-      this.hud.banner('同分！', '再得 1 分者獲勝', 2.2);
+      this.hud.bigWord('決勝球', '同分！再得 1 分者獲勝', z ? 0.75 : 0);
     }
   }
 
@@ -977,6 +987,7 @@ export class Game {
 
   private endPeriod() {
     sfx.whistle();
+    const z = this.stageEnd();
     if (this.golden) { this.finish(); return; }
     this.onEvent('period', this.mt(), this.half);
     if (this.half === 1 && this.setup.format !== 'quick') {
@@ -991,7 +1002,7 @@ export class Game {
       this.golden = true;
       this.clock = this.setup.format === 'quick' ? QUICK_GOLDEN : GOLDEN_SECONDS;
       this.setState('halftime');
-      this.hud.banner('平手！', '進入黃金進球延長賽', 3);
+      this.hud.bigWord('延長賽', '平手！黃金進球：先得分者獲勝', z ? 0.75 : 0);
       return;
     }
     this.finish();

@@ -1,8 +1,15 @@
 import { unlockAudio } from './audio';
-import { BUILD_DATE, ControlMode, DIFFICULTY, Difficulty, FACTION_IDS, FACTIONS, FactionId, HALF_CHOICES, VERSION } from './config';
+import { BUILD_DATE, ULT_DESC, ULT_NAME, ControlMode, DIFFICULTY, Difficulty, FACTION_IDS, FACTIONS, FactionId, HALF_CHOICES, VERSION } from './config';
 import { Game, MatchFormat, MatchSetup } from './game';
 import { loadSave, writeSave } from './save';
 import * as tm from './telemetry';
+
+// Opened inside LINE's built-in browser (e.g. a link shared without the parameter): ask LINE to hand it to the phone's browser.
+if (/\bLine\//i.test(navigator.userAgent) && !new URLSearchParams(location.search).has('openExternalBrowser')) {
+  const u = new URL(location.href);
+  u.searchParams.set('openExternalBrowser', '1');
+  location.replace(u.toString());
+}
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const save = loadSave();
@@ -47,8 +54,8 @@ function factionButton(id: FactionId | 'random', small: boolean, onPick: () => v
     const s = f.stats;
     b.innerHTML = small
       ? `<b>${f.name}</b>`
-      : `<b>${f.name}</b><span class="skill">技能：${f.skillName}</span><span class="desc">${f.skillDesc}</span>
-         <span class="skill">特性：${f.passive}</span><span class="desc">${f.passiveDesc}</span>
+      : `<b>${f.name}</b><span class="skill">特性：${f.passive}</span><span class="skill">技能：${f.skillName}</span>
+         <span class="skill">大絕：${ULT_NAME[id]}</span>
          <span class="stats">速 ${s.speed}　加 ${s.accel}　機 ${s.agility}<br>穩 ${s.stability}　撞 ${s.push}　能 ${s.energy}</span>`;
   }
   b.addEventListener('click', onPick);
@@ -70,6 +77,11 @@ function renderMenu() {
     eBox.appendChild(b);
   }
   if (enemy === player) enemy = 'random';
+  // full text for the faction being picked (the cards only carry the names)
+  const f = FACTIONS[player];
+  const info = $('faction-info');
+  info.style.setProperty('--c', f.css);
+  info.innerHTML = `<p><b>被動「${f.passive}」</b>${f.passiveDesc}</p><p><b>技能「${f.skillName}」</b>${f.skillDesc}</p><p><b>大絕「${ULT_NAME[f.id]}」</b>${ULT_DESC[f.id]}</p>`;
 }
 
 const st = save.settings;
@@ -244,6 +256,28 @@ $('fb-send').addEventListener('click', () => {
 game.onPause = (p) => $('pause').classList.toggle('hidden', !p);
 
 $('start').addEventListener('click', () => startMatch());
+
+// ---- invite: copies a short pitch + link. ?openExternalBrowser=1 makes LINE open it in the phone's own browser.
+const PLAY_URL = location.hostname.endsWith('github.io') ? `${location.origin}${location.pathname}` : 'https://fallcloudlsk.github.io/skyorb-league/';
+const INVITE = `【飛球聯盟 SkyOrb League】試玩邀請
+可愛動物駕駛球形無人機，3 對 3 在空中穿環射門的足球對戰！手機、電腦瀏覽器打開就能玩。
+正在找試玩夥伴，玩完一場後在結算畫面按「給點意見」告訴我們你的感想，就是最大的幫助 🙏
+👉 ${PLAY_URL}?openExternalBrowser=1`;
+async function copyText(t: string) {
+  try { await navigator.clipboard.writeText(t); return true; } catch { /* fall back */ }
+  const ta = document.createElement('textarea');
+  ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  const ok = document.execCommand('copy');
+  ta.remove();
+  return ok;
+}
+$('share').addEventListener('click', async () => {
+  const b = $('share');
+  const ok = await copyText(INVITE);
+  b.textContent = ok ? '✓ 已複製！貼到 LINE 或社群就能分享' : '複製失敗，請長按網址列複製連結';
+  setTimeout(() => { b.textContent = '📣 邀請朋友試玩（複製說明與連結）'; }, 2500);
+});
 $('btn-tutorial').addEventListener('click', () => startSolo('tutorial'));
 $('btn-practice').addEventListener('click', () => startSolo('practice'));
 $('end-practice').addEventListener('click', () => { game.togglePause(); game.endPractice(); $('pause').classList.add('hidden'); });

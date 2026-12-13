@@ -281,3 +281,26 @@ input:not([type]) { padding: 4px 8px; border-radius: 8px; border: 1px solid #c8c
   background: rgba(255,209,102,.92); color: #2b2d4a; font-size: 14px; font-weight: 700; text-align: center; text-shadow: none; }
 body.solo .team, body.solo #mk-foe, body.solo #btn-tactic, body.solo #foe-tactic, body.solo .tname { display: none !important; }
 body.novice #btn-tactic { display: none !important; }
+
+/* ---------- v0.7.3: countdown "0" and stage titles ---------- */
+#bigcount b.zero { animation: bigdrop .28s cubic-bezier(.2,1.4,.4,1) both, bigout .55s .35s ease-in forwards; }
+@keyframes bigout { from { transform: translate(-50%, -50%) scale(var(--k, 1)); opacity: 1; }
+  to { transform: translate(-50%, -50%) scale(calc(var(--k, 1) * 2.6)); opacity: 0; } }
+#bigcount .word { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); text-align: center; white-space: nowrap;
+  animation: wordin 2.6s cubic-bezier(.25,1,.4,1) both; }
+#bigcount .word b { display: block; font-size: 96px; font-weight: 900; line-height: 1.05; color: #ffdf5e;
+  -webkit-text-stroke: 3px #c2361c; text-shadow: 0 6px 18px rgba(0,0,0,.35); letter-spacing: 6px; }
+#bigcount .word small { display: block; margin-top: 6px; font-size: 20px; font-weight: 800; color: #fff; text-shadow: 0 2px 6px rgba(0,0,0,.6); }
+@keyframes wordin {
+  0% { transform: translate(-50%, -50%) scale(3.2); opacity: 0; }
+  14% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+  68% { transform: translate(-50%, -50%) scale(1.04); opacity: 1; }
+  100% { transform: translate(-50%, -50%) scale(2.4); opacity: 0; }
+}
+@media (max-height: 480px) { #bigcount .word b { font-size: 60px; } #bigcount .word small { font-size: 15px; } }
+.faction-info { margin: 8px 0 2px; padding: 8px 12px; border-radius: 12px; border-left: 5px solid var(--c, #8a8fb5);
+  background: color-mix(in srgb, var(--c, #8a8fb5) 10%, white); font-size: 13px; color: #3a3c58; }
+.faction-info p { margin: 3px 0; }
+.faction-info b { color: var(--c); filter: brightness(.75); margin-right: 6px; }
+.panel button.share { background: #e9f6ff; color: #1f6fb0; font-size: 15px; }
+@media (max-height: 500px) { .faction-info { font-size: 12px; padding: 5px 10px; margin: 5px 0 0; } .faction-info p { margin: 1px 0; } }
