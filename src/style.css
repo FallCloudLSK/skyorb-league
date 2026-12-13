@@ -207,3 +207,7 @@ select { font: inherit; padding: 4px 8px; border-radius: 8px; margin-left: 6px; 
 .crease.low i { --c: #ff9f2e !important; }
 .crease.lock i { --c: #ff4b4b !important; }
 .crease.lock span { color: #ff8080; }
+
+.act .stock { position: absolute; z-index: 3; top: 3px; left: 10px; font-style: normal; font-size: 11px; font-weight: 800; color: #ffd166; }
+#btn-dash.jammed { border-color: #ff6b6b; }
+#btn-dash.jammed .lbl::after { content: ' ✕'; color: #ff8080; }

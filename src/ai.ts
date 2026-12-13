@@ -99,6 +99,7 @@ export function thinkStriker(d: Drone, v: TeamView, aim: number, dt: number) {
   const keeperIn = !!keeper && Math.abs(keeper.pos.x - gx) < CREASE.depth && !keeper.creaseLock && keeper.creaseFuel > 0.6;
   const target = new THREE.Vector3();
   const shoot = () => {
+    if (d.dashTime > 0) return; // 赤柴: wait for the first dash to end, then re-aim with the second
     c.dash = true;
     c.dashDir = ringC.clone().sub(d.pos).normalize();
   };
@@ -107,16 +108,23 @@ export function thinkStriker(d: Drone, v: TeamView, aim: number, dt: number) {
   if (behind) {
     // came out the back or got knocked behind: loop round the side
     target.set(gx - s * 8, ARENA.goalY, d.pos.z >= 0 ? 7 : -7);
-  } else if (d.plan === 'charge' && d.dashCd <= 0) {
+  } else if (d.plan === 'charge' && d.canCharge) {
     target.set(gx - s * 9.5, ARENA.goalY, 0);
     if (toRing < 11.5 && lateral < 1.3) {
       target.set(gx - s * 9, ARENA.goalY, 0);
-      const threatened = v.foes.some((f) => !f.fallen && f.pos.distanceTo(d.pos) < 3.2);
-      if (d.charge < 0.85 && !threatened) c.hold = true;
-      else if (d.charging) { shoot(); c.dashPower = d.charge; d.plan = 'direct'; }
+      // a guard closing in will break the charge: fire early if nearly full, otherwise give up and feint
+      const closing = v.foes.some((f) => !f.fallen && f.role === 'guard' && f.pos.distanceTo(d.pos) < 5.5
+        && f.vel.clone().sub(d.vel).dot(d.pos.clone().sub(f.pos)) > 2);
+      const full = d.charge >= (d.faction.id === 'cat' ? 0.7 : 0.9);
+      if (!full && !(closing && d.faction.id !== 'cat')) c.hold = true;
+      else if (d.charging && d.charge > 0.55) { shoot(); c.dashPower = d.charge; d.plan = 'direct'; }
+      else { d.plan = d.canSide ? 'feint' : 'direct'; }
       committing = true;
     }
-  } else if (d.plan === 'feint' && d.sideCd <= 0 && d.dashCd <= 0) {
+  } else if (d.plan === 'charge' && !d.canCharge && d.chargeBlock > 0) {
+    d.plan = 'direct';
+    target.set(gx - s * 6, ARENA.goalY, 0);
+  } else if (d.plan === 'feint' && d.canSide && d.canDash) {
     const zLine = d.planSide * 1.7;
     target.set(gx - s * 5.5, ARENA.goalY, zLine);
     if (toRing < 7.5 && Math.abs(d.pos.z - zLine) < 0.9 && Math.abs(d.pos.y - ARENA.goalY) < 1) {
@@ -136,17 +144,43 @@ export function thinkStriker(d: Drone, v: TeamView, aim: number, dt: number) {
       committing = true;
       const facingGoal = d.vel.x * s > 2 || d.plan === 'strike';
       if (facingGoal && aim > 0.7 && (d.plan !== 'strike' || d.sinceSide > 0.12)) shoot();
-      if (facingGoal && d.faction.id === 'shiba' && toRing > 4) c.skill = true;
       if (d.plan === 'strike' && d.sinceSide > 0.8) d.plan = 'direct';
     }
   }
   const sideDir = c.side ? new THREE.Vector3(0, 0, -d.planSide) : null;
-  const dist = steer(d, target, c, aim);
+  steer(d, target, c, aim);
   if (sideDir) c.dir.copy(sideDir);
   if (!behind && !committing && !c.side) avoid(d, v.foes, c);
-  if (d.faction.id === 'bird' && dist > 14) c.skill = true;
-  if (d.faction.id === 'hamster' && d.balance > 55) c.skill = true;
-  if (d.faction.id === 'cat' && v.foes.some((f) => !f.fallen && f.pos.distanceTo(d.pos) < 3.5 && f.vel.clone().sub(d.vel).dot(f.pos.clone().sub(d.pos)) < -20)) c.skill = true;
+  useSkillAI(d, v, aim, keeper);
+}
+
+/** Faction skills, used for their effect rather than on a timer. */
+function useSkillAI(d: Drone, v: TeamView, aim: number, theirKeeper: Drone | null) {
+  const c = d.ai;
+  if (d.skillCd > 0 || aim < 0.6) return;
+  const near = (r: number) => v.foes.filter((f) => !f.fallen && f.pos.distanceTo(d.pos) < r);
+  const id = d.faction.id;
+  if (id === 'hamster') c.skill = d.balance > 55 || v.mates.some((m) => !m.fallen && m !== d && m.balance > 55 && m.pos.distanceTo(d.pos) < 8);
+  else if (id === 'cat') c.skill = v.foes.some((f) => !f.fallen && f.pos.distanceTo(d.pos) < 3.5 && f.vel.clone().sub(d.vel).dot(f.pos.clone().sub(d.pos)) < -14);
+  else if (id === 'shiba') {
+    // roar: strip a braced keeper in front of our striker, or break charges around us
+    const keeperHit = d.role === 'striker' && theirKeeper && theirKeeper.braced && theirKeeper.pos.distanceTo(d.pos) < 6;
+    c.skill = !!keeperHit || near(6.5).some((f) => f.charging) || near(6.5).length >= 2;
+  } else if (id === 'bird') {
+    const fwd = c.dir.lengthSq() > 0.01 ? c.dir.clone().normalize() : d.facing();
+    const ahead = v.foes.filter((f) => {
+      if (f.fallen) return false;
+      const to = f.pos.clone().sub(d.pos);
+      const l = to.length();
+      return l < 3 || (l < 8.5 && to.setY(0).normalize().dot(fwd) > 0.4);
+    });
+    c.skill = ahead.some((f) => f.charging || f.power > 0 || f.braced) || ahead.length >= 2;
+  }
+}
+
+function foeInOurHalf(v: TeamView) {
+  const fs = v.foes.find((f) => f.role === 'striker')!;
+  return !fs.fallen && fs.pos.x * v.attackSign < 2;
 }
 
 type GuardJob = 'keeper' | 'sweeper' | 'escort' | 'clear' | 'screen' | 'hunt';
@@ -155,8 +189,9 @@ function guardJob(d: Drone, v: TeamView): GuardJob {
   const other = v.mates.find((m) => m.role === 'guard' && m !== d)!;
   switch (v.tactic) {
     case 'balanced': return d.slot === 1 ? 'keeper' : 'escort';
-    case 'attack': return d.slot === 1 ? 'clear' : 'screen';
-    case 'press': return 'hunt';
+    // the second guard drops back to the goal as soon as their striker crosses into our half
+    case 'attack': return d.slot === 1 ? 'clear' : foeInOurHalf(v) ? 'keeper' : 'screen';
+    case 'press': return d.slot === 1 || !foeInOurHalf(v) ? 'hunt' : 'keeper';
     case 'defend': {
       // two guards take turns in the crease: whoever has more crease time keeps goal
       if (other.fallen) return 'keeper';
@@ -182,7 +217,7 @@ export function thinkGuard(d: Drone, v: TeamView, aim: number, dt: number) {
 
   // lagged read of where their striker is lining up (a keeper can be wrong-footed by a feint)
   const want = foeStriker.fallen ? tmp.set(0, ARENA.goalY, 0) : tmp.copy(foeStriker.pos);
-  d.smooth.lerp(want, 1 - Math.exp(-dt * (3 + 3 * aim)));
+  d.smooth.lerp(want, 1 - Math.exp(-dt * (4 + 3 * aim)));
   const threat = !foeStriker.fallen && Math.abs(foeStriker.pos.x - ownGoalX) < 18;
 
   if (job === 'keeper' || job === 'sweeper') {
@@ -192,8 +227,8 @@ export function thinkGuard(d: Drone, v: TeamView, aim: number, dt: number) {
     if (canKeep && threat) {
       // in the crease: braced, shading toward the striker's line
       const spot = new THREE.Vector3(ownGoalX + s * 1.0,
-        ARENA.goalY + THREE.MathUtils.clamp((d.smooth.y - ARENA.goalY) * 0.6, -0.9, 0.9),
-        THREE.MathUtils.clamp(d.smooth.z * 0.6, -0.9, 0.9));
+        ARENA.goalY + THREE.MathUtils.clamp((d.smooth.y - ARENA.goalY) * 0.7, -1.0, 1.0),
+        THREE.MathUtils.clamp(d.smooth.z * 0.7, -1.0, 1.0));
       if (foeStriker.pos.distanceTo(spot) < 2.6) chase = foeStriker;
       else target.copy(spot);
     } else {
@@ -223,21 +258,33 @@ export function thinkGuard(d: Drone, v: TeamView, aim: number, dt: number) {
     if (job !== 'clear' && !foeStriker.fallen && foeStriker.pos.x * s < 0) chase = foeStriker;
     if (!chase) target.set(0, ARENA.goalY, 0);
   }
+  // anyone winding up a charge nearby is the priority: hit it before it fires
+  const inCrease = job === 'keeper' && d.braced;
+  let counter = false;
+  if (aim > 0.55) {
+    const charger = v.foes.find((f) => !f.fallen && f.charging && f.pos.distanceTo(d.pos) < (inCrease ? 0 : job === 'keeper' || job === 'sweeper' ? 6 : 10));
+    if (charger) { chase = charger; lead = 0.1; }
+    // a keeper facing a charging striker winds up too and meets the shot head-on (蓄力對撞)
+    if (inCrease && !foeStriker.fallen && (foeStriker.charging || foeStriker.power > 0) && d.canCharge && aim > 0.75) {
+      const dd = foeStriker.pos.distanceTo(d.pos);
+      if (foeStriker.power > 0 && dd < 7 && d.charging) {
+        c.dash = true; c.dashPower = d.charge; c.dashDir = foeStriker.pos.clone().sub(d.pos).normalize();
+      } else if (dd < 13) c.hold = true;
+      counter = true;
+    }
+  }
   if (chase) target.copy(chase.pos).addScaledVector(chase.vel, lead);
   const dist = steer(d, target, c, aim);
-  if (chase && aim > 0.55) {
+  if (chase && aim > 0.55 && !counter) {
     tmp.subVectors(chase.pos, d.pos).normalize();
     const closing = tmp.x * d.vel.x + tmp.z * d.vel.z;
     // a clearing guard winds up a charged ram on the enemy keeper
-    if (job === 'clear' && chase.role === 'guard' && d.dashCd <= 0 && aim > 0.75) {
+    if (job === 'clear' && chase.role === 'guard' && d.canCharge && !chase.charging && aim > 0.75) {
       if (dist < 9 && dist > 4 && d.charge < 0.7) c.hold = true;
       else if (d.charging) { c.dash = true; c.dashPower = d.charge; c.dashDir = chase.pos.clone().sub(d.pos).normalize(); }
     } else if (dist < 5.5 && closing > 3) c.dash = true;
   }
-  if (d.faction.id === 'cat' && chase && dist < 4) c.skill = true;
-  if (d.faction.id === 'hamster' && v.mates.some((m) => !m.fallen && m.balance > 50 && m.pos.distanceTo(d.pos) < 8)) c.skill = true;
-  if (d.faction.id === 'bird' && dist > 16) c.skill = true;
-  if (d.faction.id === 'shiba' && chase && dist > 6 && dist < 9) c.skill = true;
+  useSkillAI(d, v, aim, keeperOf(v.foes, theirGoal));
 }
 
 function wantUlt(d: Drone, v: TeamView): boolean {
@@ -245,8 +292,8 @@ function wantUlt(d: Drone, v: TeamView): boolean {
   const near = v.foes.filter((f) => !f.fallen && f.pos.distanceTo(d.pos) < 9).length;
   switch (d.faction.id) {
     case 'cat': return d.balance > 55;
-    case 'bird': return near >= 2;
-    case 'shiba': return d.role === 'striker' ? Math.abs(d.pos.x - ARENA.goalX * v.attackSign) < 22 : near >= 1;
+    case 'bird': return near >= 2 || (d.role === 'striker' && v.foes.some((f) => f.braced && f.pos.distanceTo(d.pos) < 9));
+    case 'shiba': return near >= 1 && (d.role === 'striker' ? Math.abs(d.pos.x - ARENA.goalX * v.attackSign) < 14 : true);
     case 'hamster': return v.mates.some((m) => m.fallen) || v.mates.reduce((a, m) => a + m.balance, 0) > 150;
   }
 }

@@ -73,13 +73,17 @@ export class Hud {
     const me = p.controlled;
     $('me-name').textContent = me.name;
     setStability($('me-bal'), me);
-    this.cooldown('btn-dash', me.dashCd, me.dashCooldown, me.fallen);
+    // wedge only while no dash is left; a stock badge when the faction holds two
+    this.cooldown('btn-dash', me.canDash ? 0 : me.dashCd, me.dashCooldown + (me.powerLevel > 0 ? me.powerLevel : 0), me.fallen);
+    $('dash-stock').textContent = me.maxDash > 1 ? `×${me.dashStock}` : '';
+    $('btn-dash').classList.toggle('jammed', me.jammed > 0 || me.chargeBlock > 0);
     const dash = $('btn-dash');
     dash.style.setProperty('--ch', `${p.chargeHint * 100}%`);
     dash.classList.toggle('charging', p.chargeHint > 0);
     dash.classList.toggle('full', p.chargeHint >= 1);
     $('dash-label').textContent = p.chargeHint > 0 ? '蓄力' : '衝刺';
-    $('side-pip').classList.toggle('off', me.sideCd > 0 || me.fallen);
+    $('side-pip').classList.toggle('off', !me.canSide || me.fallen);
+    $('side-pip').textContent = me.maxSide > 1 ? `側閃×${me.sideStock}` : '側閃';
     this.cooldown('btn-skill', me.skillCd, me.skillCooldown, me.fallen);
     $('skill-name').textContent = me.faction.skillName;
     // ultimate: energy ring fills clockwise, small number = uses left, padlock at 0

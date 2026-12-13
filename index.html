@@ -49,7 +49,7 @@
         <div class="ring" id="ring-skill"><button id="btn-skill" class="act"><span class="lbl" id="skill-name"></span><i class="cd"></i><span class="sec"></span><kbd>Q</kbd></button></div>
         <div class="ring energy" id="ring-ult"><button id="btn-ult" class="act"><span class="lbl" id="ult-name">大絕</span><i class="cd"></i><em class="count" id="ult-count">2</em><svg class="lock" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zm2 0h6V7a3 3 0 0 0-6 0z" fill="currentColor"/></svg><kbd>R</kbd></button></div>
         <button id="btn-down" class="act alt touch-ui">▼</button>
-        <div class="ring wide" id="ring-dash"><button id="btn-dash" class="act"><i class="charge"></i><span class="lbl" id="dash-label">衝刺</span><i class="cd"></i><em class="pip" id="side-pip">側閃</em><kbd>F</kbd></button></div>
+        <div class="ring wide" id="ring-dash"><button id="btn-dash" class="act"><i class="charge"></i><span class="lbl" id="dash-label">衝刺</span><i class="cd"></i><em class="pip" id="side-pip">側閃</em><em class="stock" id="dash-stock"></em><kbd>F</kbd></button></div>
       </div>
     </div>
   </div>
@@ -58,7 +58,7 @@
   <div id="menu" class="overlay">
     <div class="panel">
       <h1>飛球聯盟<small>SkyOrb League</small></h1>
-      <p class="tag">原型版 v0.4 · 3 對 3 無人機足球</p>
+      <p class="tag">原型版 v0.5 · 3 對 3 無人機足球</p>
       <h2>選擇你的族群</h2>
       <div id="factions" class="factions"></div>
       <h2>對手族群</h2>
@@ -87,8 +87,10 @@
           <li><b>規則</b>：只有頭上有 ★ 的射手機從正面穿過對方球門環才得分。其他機體負責撞擊、阻擋。</li>
           <li><b>失衡</b>：被撞會累積失衡條，滿了就跌落到地面維修，數秒後重新起飛。中場休息全隊完全修復。</li>
           <li><b>電腦</b>：WASD 移動、空白鍵上升、Shift 下降、←→ 或拖曳滑鼠轉視角、F 或點擊左鍵衝刺（按住蓄力）、Q 技能、R 大絕、E 切到射手、Tab 在兩個護衛間切換、V 開關追蹤視角、T 或 1/2/3/4 切換戰術、Esc 暫停。</li>
-          <li><b>蓄力衝刺</b>：按住衝刺鍵蓄力（機體會變慢、被撞更容易失衡），放開時衝出。射手在球門前的蓄力射門會一路導向球門中心，並能撞穿守門員的禁區支撐。</li>
+          <li><b>蓄力衝刺</b>：按住衝刺鍵蓄力，放開時衝出。射手在球門前的蓄力射門會導向球門中心，蓄滿才能撞穿守門員的禁區支撐。代價：蓄力中變慢、被撞會失衡更多，而且一被撞就會打斷（橘喵除外）；衝完有短暫硬直，衝刺冷卻也較長；兩台蓄力衝刺正面相撞時雙方都會被震退並大幅失衡（AI 守門員會這樣反制）。</li>
           <li><b>側閃</b>：搖桿往左或右的同時點衝刺，會往側邊快速閃開，閃避中幾乎不會被撞失衡。側閃和衝刺分開冷卻，可以先側閃騙開守門員再衝刺射門。</li>
+          <li><b>族群動作</b>：橘喵蓄力不會被撞斷、撞到敵機放出震波，但側閃較短；翠鳥側閃可連用 2 次並保留前進速度，蓄力射門是「穿針」（更快、不易被撞歪、撞不穿支撐）；赤柴衝刺可連用 2 次；金鼠衝刺撞到敵機會打斷它的蓄力並延後它的衝刺，守禁區 7 秒。</li>
+          <li><b>技能</b>：胖貓壓頂（變重）、羽刃擾流（前方敵機無法蓄力、衝刺變弱）、汪汪咆哮（打斷附近蓄力、守門員短暫失去支撐）、維修小無人機（回復平衡）。</li>
           <li><b>禁區</b>：球門前的透明筒狀區域。護衛在禁區內有支撐（很難撞開），但每次最多停留 5 秒（金鼠 7 秒），超時會被力場推出，回充到 2 秒才能再進。球門上方的小條顯示剩餘時間，趁守門員超時就是進攻好時機。</li>
           <li><b>尾流</b>：緊跟在高速飛行的隊友正後方會小幅加速，可以讓護衛開路、射手跟進。</li>
           <li><b>戰術</b>：平衡（一守一攻）、全力進攻（一人撞守門員、一人掩護射手）、輪換死守（兩名護衛輪流守禁區）、前場夾擊（兩名護衛一起追殺敵方射手，球門空著）。敵方會依比分和時間改變戰術，顯示在比分下方。</li>

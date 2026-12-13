@@ -56,7 +56,7 @@ export class Game {
   private dashCancelled = false;
   private creaseMeshes: THREE.Mesh[] = [];
   /** Per-match stats for automated balance runs (window.__skyorb). */
-  stats = { goals: [] as { team: number; how: string; t: number }[], falls: [0, 0], power: [0, 0], side: [0, 0], expel: [0, 0] };
+  stats = { goals: [] as { team: number; how: string; t: number }[], falls: [0, 0], power: [0, 0], side: [0, 0], expel: [0, 0], clash: 0, broken: [0, 0], skill: [0, 0], ult: [0, 0] };
   private switchDelay = -1;
   private setup!: MatchSetup;
   private last = performance.now();
@@ -219,7 +219,7 @@ export class Game {
     this.foeTactic = 'balanced';
     this.foeTacticT = 10;
     this.holdT = 0;
-    this.stats = { goals: [], falls: [0, 0], power: [0, 0], side: [0, 0], expel: [0, 0] };
+    this.stats = { goals: [], falls: [0, 0], power: [0, 0], side: [0, 0], expel: [0, 0], clash: 0, broken: [0, 0], skill: [0, 0], ult: [0, 0] };
     (window as unknown as { __skyorb: Game }).__skyorb = this;
     this.tracking = setup.tracking;
     this.trackOffset = 0;
@@ -339,18 +339,19 @@ export class Game {
       for (const d of this.drones) {
         const ctl: Control = this.state === 'goal' ? this.idleCtl : d === this.controlled && !DEMO ? this.playerCtl : d.ai;
         // 蓄力: holding dash (when it is ready) charges a power dash and slows the drone
-        if (ctl.hold && !d.fallen && d.dashCd <= 0 && this.state === 'play') {
+        if (ctl.hold && !d.fallen && d.canCharge && this.state === 'play') {
           d.charging = true;
           d.charge = Math.min(1, d.charge + dt / d.chargeTime);
         }
-        const wasDash = d.dashCd, wasSide = d.sideCd;
+        const wasDash = d.dashStock, wasSide = d.sideStock, wasBlock = d.chargeBlock;
         integrate(d, ctl, dt, d.team === 1 || DEMO ? enemyMul : d === this.controlled ? 1 : 0.92);
-        if (d.dashCd > wasDash) {
+        if (d.dashStock < wasDash) {
           if (d.controlled) sfx.dash();
           if (d.power > 0) { this.stats.power[d.team]++; this.spawnFx(d.pos, d.faction.color, 2 + d.powerLevel * 2, 0.35); }
         }
-        if (d.sideCd > wasSide) { this.stats.side[d.team]++; if (d.controlled) sfx.dash(); this.spawnFx(d.pos, 0xffffff, 1.2, 0.2); }
-        if (!ctl.hold || d.fallen || d.dashCd > wasDash) { d.charging = false; d.charge = 0; }
+        if (d.sideStock < wasSide) { this.stats.side[d.team]++; if (d.controlled) sfx.dash(); this.spawnFx(d.pos, 0xffffff, 1.2, 0.2); }
+        if (!ctl.hold || d.fallen || d.dashStock < wasDash) { d.charging = false; d.charge = 0; }
+        if (d.chargeBlock > wasBlock + 0.1) { this.stats.broken[d.team]++; if (d.controlled) this.hud.toast('蓄力被打斷', 1.2); }
         if (d.power > 0 && d.role === 'striker') this.guidePowerShot(d, dt);
         if (!d.fallen && ctl.skill && this.state === 'play') this.useSkill(d, ctl);
         if (!d.fallen && ctl.ult && this.state === 'play') this.useUlt(d);
@@ -431,7 +432,7 @@ export class Game {
     c.hold = held && holdT > DASH_TAP;
     if (released) {
       if (d.charging && d.charge > 0.15) { c.dash = true; c.dashPower = d.charge; }
-      else if (Math.abs(inp.mx) > 0.5 && Math.abs(inp.mx) > Math.abs(inp.mz) * 1.2 && d.sideCd <= 0) c.side = true;
+      else if (Math.abs(inp.mx) > 0.5 && Math.abs(inp.mx) > Math.abs(inp.mz) * 1.2 && d.canSide) c.side = true;
       else c.dash = true;
     }
     const s = d.team === 0 ? 1 : -1;
@@ -445,7 +446,7 @@ export class Game {
     }
     if (c.side) c.dir.copy(r).multiplyScalar(Math.sign(inp.mx)); // pure sideways hop
     // homing dash: striker near the ring shoots at its centre; otherwise lock onto the tracked target
-    if (c.dash && d.dashCd <= 0) {
+    if (c.dash && d.canDash) {
       let target: THREE.Vector3 | null = null;
       const range = c.dashPower > 0 ? 14 : 12;
       if (d.role === 'striker' && toRing > 1 && toRing < range) target = new THREE.Vector3(gx, ARENA.goalY, 0);
@@ -475,10 +476,10 @@ export class Game {
     const s = d.team === 0 ? 1 : -1;
     const gx = ARENA.goalX * s;
     const toRing = (gx - d.pos.x) * s;
-    if (toRing < 0.3 || toRing > 15 || d.vel.x * s < 2) return;
+    if (toRing < 0.3 || toRing > 15 || d.vel.x * s < 2 || d.powerLevel < 0.5) return;
     const to = new THREE.Vector3(gx, ARENA.goalY, 0).sub(d.pos).normalize();
     const sp = d.vel.length();
-    d.vel.lerp(to.multiplyScalar(sp), 1 - Math.exp(-dt * 2.5 * d.powerLevel));
+    d.vel.lerp(to.multiplyScalar(sp), 1 - Math.exp(-dt * 2.5 * d.powerLevel * (d.faction.id === 'bird' ? 1.6 : 1)));
   }
 
   /** Crease rule: guards are braced inside their crease, but get shut out once their time runs dry. */
@@ -505,7 +506,7 @@ export class Game {
         if (d.vel.x * out * side < 0) d.vel.x = -d.vel.x * 0.5;
         d.vel.x += out * side * 2;
       }
-      d.braced = inZone && !d.creaseLock;
+      d.braced = inZone && !d.creaseLock && d.shaken <= 0;
     }
   }
 
@@ -571,6 +572,7 @@ export class Game {
     if (d.ult < 100 || d.ultUses <= 0) return;
     d.ult = 0;
     d.ultUses--;
+    this.stats.ult[d.team]++;
     const col = d.faction.color;
     if (d.team === 0) sfx.goal();
     if (d.controlled) this.hud.banner(ULT_NAME[d.faction.id], '', 1.2);
@@ -587,7 +589,7 @@ export class Game {
       }
       this.spawnFx(d.pos, col, 10, 0.7);
     } else if (id === 'shiba') {
-      d.ultTime = 6; d.dashCd = 0;
+      d.ultTime = 6; // 赤焰鬥魂: hits land 1.8x harder, knocks taken 0.3x
       this.spawnFx(d.pos, col, 4, 0.6);
     } else {
       for (const m of this.teams[d.team]) {
@@ -600,6 +602,7 @@ export class Game {
   private useSkill(d: Drone, c: Control) {
     if (d.skillCd > 0) return;
     d.skillCd = d.skillCooldown;
+    this.stats.skill[d.team]++;
     if (d.controlled || d.team === 0) sfx.skill();
     const id = d.faction.id;
     const col = d.faction.color;
@@ -607,25 +610,25 @@ export class Game {
       d.heavy = 2;
       this.spawnFx(d.pos, col, 2.5, 0.4);
     } else if (id === 'shiba') {
-      const dir = c.dir.lengthSq() > 0.01 ? c.dir.clone().normalize() : d.facing();
-      this.spawnFx(d.pos, col, 1.2, 0.35);
-      // blink stops short of other drones and can't hop over a ring plane
-      const step = dir.clone().multiplyScalar(0.25);
-      const probe = d.pos.clone();
-      for (let i = 0; i < 24; i++) {
-        probe.add(step);
-        const blocked = this.drones.some((o) => o !== d && !o.fallen && o.pos.distanceTo(probe) < DRONE_R * 2.2)
-          || Math.abs(Math.abs(probe.x) - ARENA.goalX) < DRONE_R * 1.5 && Math.hypot(probe.y - ARENA.goalY, probe.z) < ARENA.ringR + 1;
-        if (blocked) { probe.sub(step); break; }
+      // 汪汪咆哮: nearby foes lose their charge and their crease brace for a moment
+      for (const f of this.teams[1 - d.team]) {
+        if (f.fallen || f.pos.distanceTo(d.pos) > 5.5) continue;
+        f.charge = 0; f.charging = false; f.chargeBlock = 1.5; f.shaken = 1.3; f.addImbalance(10);
       }
-      d.pos.copy(probe);
-      d.prevPos.copy(d.pos); // a blink never counts as passing through a ring
-      d.invuln = Math.max(d.invuln, 0.3);
-      this.spawnFx(d.pos, col, 1.2, 0.35);
+      this.spawnFx(d.pos, col, 5.5, 0.45);
     } else if (id === 'bird') {
-      d.boost = 2.5;
-      for (const m of this.teams[d.team]) if (m !== d && !m.fallen && m.pos.distanceTo(d.pos) < 7) m.boost = Math.max(m.boost, 1.5);
-      this.spawnFx(d.pos, col, 7, 0.5);
+      // 羽刃擾流: a fan of feathers ahead jams enemy dashes (no charging, weak dashes)
+      const fwd = c.dir.lengthSq() > 0.01 ? c.dir.clone().setY(0).normalize() : d.facing();
+      for (const f of this.teams[1 - d.team]) {
+        if (f.fallen) continue;
+        const to = f.pos.clone().sub(d.pos);
+        const dist = to.length();
+        if (dist < 3 || (dist < 9 && to.setY(0).normalize().dot(fwd) > 0.35)) {
+          f.jammed = 2.5; f.charge = 0; f.charging = false; f.addImbalance(8);
+          this.spawnFx(f.pos, col, 1.5, 0.3);
+        }
+      }
+      this.spawnFx(d.pos.clone().addScaledVector(fwd, 3), col, 5, 0.4);
     } else {
       for (const m of this.teams[d.team]) {
         if (m.pos.distanceTo(d.pos) > 9) continue;
@@ -634,6 +637,16 @@ export class Game {
       }
       this.spawnFx(d.pos, col, 9, 0.6);
     }
+  }
+
+  private shockwave(src: Drone, hit: Drone) {
+    for (const f of this.teams[1 - src.team]) {
+      if (f.fallen || f === hit) continue;
+      const n = f.pos.clone().sub(src.pos);
+      const dist = n.length();
+      if (dist < 4.5 && dist > 0.01) { f.vel.addScaledVector(n.normalize(), 9); f.addImbalance(14); }
+    }
+    this.spawnFx(src.pos, src.faction.color, 4.5, 0.35);
   }
 
   private fall(d: Drone) {
@@ -717,9 +730,10 @@ export class Game {
         const min = DRONE_R * 2;
         if (dist >= min || dist < 1e-4) continue;
         n.divideScalar(dist);
-        // a charged striker shot breaks through a keeper's brace
-        const ma = a.mass / (a.braced && b.power > 0 && b.role === 'striker' ? 1.8 : 1);
-        const mb = b.mass / (b.braced && a.power > 0 && a.role === 'striker' ? 1.8 : 1);
+        // only a fully charged striker shot breaks through a keeper's brace (翠鳥's slips, it doesn't ram)
+        const breaks = (x: Drone) => x.power > 0 && x.role === 'striker' && x.powerLevel >= 0.9 && x.faction.id !== 'bird';
+        const ma = a.mass / (a.braced && breaks(b) ? 1.8 : 1);
+        const mb = b.mass / (b.braced && breaks(a) ? 1.8 : 1);
         const overlap = min - dist;
         a.pos.addScaledVector(n, -overlap * (mb / (ma + mb)));
         b.pos.addScaledVector(n, overlap * (ma / (ma + mb)));
@@ -731,8 +745,28 @@ export class Game {
         if (a.team !== b.team && rv > 2) {
           const rvc = Math.min(rv, 16);
           const k = 2.6;
-          const toB = rvc * (ma / (ma + mb)) * 2 * k * 0.5 * (a.dashTime > 0 ? 1.5 : 1) * (a.power > 0 ? 1 + a.powerLevel * 0.5 : 1);
-          const toA = rvc * (mb / (ma + mb)) * 2 * k * 0.5 * (b.dashTime > 0 ? 1.5 : 1) * (b.power > 0 ? 1 + b.powerLevel * 0.5 : 1);
+          const fury = (x: Drone) => (x.faction.id === 'shiba' && x.ultTime > 0 ? 1.5 : 1); // 赤焰鬥魂
+          let toB = rvc * (ma / (ma + mb)) * 2 * k * 0.5 * (a.dashTime > 0 ? 1.5 : 1) * (a.power > 0 ? 1 + a.powerLevel * 0.5 : 1) * fury(a);
+          let toA = rvc * (mb / (ma + mb)) * 2 * k * 0.5 * (b.dashTime > 0 ? 1.5 : 1) * (b.power > 0 ? 1 + b.powerLevel * 0.5 : 1) * fury(b);
+          // 蓄力對撞: two charged dashes meet head-on, both are thrown back and shaken badly
+          if (a.power > 0 && b.power > 0) {
+            a.vel.addScaledVector(n, -9); b.vel.addScaledVector(n, 9);
+            toA += 30; toB += 30;
+            a.power = 0; b.power = 0;
+            this.stats.clash++;
+            this.spawnFx(a.pos.clone().addScaledVector(n, DRONE_R), 0xffffff, 4, 0.4);
+            if (a.team === 0 || b.team === 0) this.hud.banner('對撞！', '', 0.7);
+          }
+          for (const [x, y] of [[a, b], [b, a]] as const) {
+            // 橘喵 重砲: a charged hit sends out a shockwave once per dash
+            if (x.faction.id === 'cat' && x.power > 0 && !x.shockUsed) { x.shockUsed = true; this.shockwave(x, y); }
+            // 金鼠 扳手干擾: a hamster dash knocks the charge out of its target and stalls its next dash
+            if (x.faction.id === 'hamster' && x.dashTime > 0) {
+              y.charge = 0; y.charging = false; y.chargeBlock = 1;
+              if (y.dashStock === 0) y.dashCd += 0.8;
+              else { y.dashStock--; y.dashCd = Math.max(y.dashCd, 0.8); }
+            }
+          }
           b.addImbalance(toB);
           a.addImbalance(toA);
           a.ult = Math.min(100, a.ult + toB * 0.45 + toA * 0.15);

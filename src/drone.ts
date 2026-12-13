@@ -50,6 +50,13 @@ export class Drone {
   ult = 0; // ultimate energy 0..100
   ultUses = 2; // per half
   ultTime = 0; // active ultimate timer
+  dashStock = 1; // dashes ready (赤柴 holds 2)
+  sideStock = 1; // sidesteps ready (翠鳥 holds 2)
+  recover = 0; // after a power dash: sluggish and fragile for a moment (硬直)
+  chargeBlock = 0; // charge was broken by a hit: can't recharge yet
+  jammed = 0; // 羽刃擾流: can't charge, dashes are weak
+  shaken = 0; // 汪汪咆哮: no crease brace
+  shockUsed = false; // 橘喵 power dash shockwave fires once per dash
   charge = 0; // 0..1 while the dash button is held
   charging = false;
   power = 0; // power-dash timer
@@ -124,10 +131,19 @@ export class Drone {
   get maxSpeed() { return (7 + this.stats.speed * 1.1) * (this.boost > 0 ? 1.45 : 1); }
   get accelRate() { return (10 + this.stats.accel * 2.4) * (this.boost > 0 ? 1.35 : 1); }
   get drag() { return 0.9 + this.stats.agility * 0.12; }
-  get mass() { return (0.8 + this.stats.push * 0.1) * Math.max(this.heavy > 0 ? 1.4 : 1, this.shooting ? 1.4 : 1) * (this.braced ? 3 : 1) * (this.power > 0 ? 1 + this.powerLevel * 0.6 : 1); }
+  get mass() {
+    // 翠鳥's charged shot slips past instead of ramming: no extra mass
+    const pw = this.power > 0 && this.faction.id !== 'bird' ? 1 + this.powerLevel * 0.6 : 1;
+    return (0.8 + this.stats.push * 0.1) * Math.max(this.heavy > 0 ? 1.4 : 1, this.shooting ? 1.4 : 1) * (this.braced ? 3 : 1) * pw;
+  }
   get imbalanceMul() { return 1.45 - this.stats.stability * 0.09; }
-  get dashCooldown() { return this.faction.id === 'shiba' && this.ultTime > 0 ? 0.5 : 1.6; }
-  get sideCooldown() { return this.faction.id === 'bird' ? 0.65 : 1.2; }
+  get dashCooldown() { return this.faction.id === 'shiba' ? 2.4 : 1.6; }
+  get sideCooldown() { return this.faction.id === 'bird' ? 1.1 : this.faction.id === 'cat' ? 1.6 : 1.2; }
+  get maxDash() { return this.faction.id === 'shiba' ? 2 : 1; }
+  get maxSide() { return this.faction.id === 'bird' ? 2 : 1; }
+  get canDash() { return this.dashStock > 0; }
+  get canSide() { return this.sideStock > 0; }
+  get canCharge() { return this.canDash && this.chargeBlock <= 0 && this.jammed <= 0; }
   get chargeTime() { return this.faction.id === 'cat' ? 0.6 : 0.85; }
   get creaseMax() { return this.faction.id === 'hamster' ? 7 : 5; }
   get skillCooldown() { return 9 * (1.3 - this.stats.energy * 0.06); }
@@ -138,7 +154,11 @@ export class Drone {
   addImbalance(amount: number) {
     if (this.fallen || this.invuln > 0 || amount <= 0) return;
     this.balance = Math.min(MAX_BALANCE, this.balance + amount * this.imbalanceMul * (this.heavy > 0 ? 0.35 : 1) * (this.braced ? 0.4 : 1) * (this.shooting ? 0.5 : 1)
-      * (this.dodge > 0 ? 0.15 : 1) * (this.charging ? 1.3 : 1));
+      * (this.dodge > 0 ? 0.15 : 1) * (this.charging && this.faction.id !== 'cat' ? 1.5 : 1)
+      * (this.recover > 0 ? 1.4 : 1) * (this.power > 0 && this.faction.id === 'bird' ? 0.3 : 1)
+      * (this.faction.id === 'shiba' && this.ultTime > 0 ? 0.5 : 1));
+    // a real knock breaks a charge (橘喵 is too heavy to be interrupted)
+    if (this.charging && amount > 2.5 && this.faction.id !== 'cat') { this.charge = 0; this.chargeBlock = 0.6; this.charging = false; }
     if (this.faction.id === 'cat' && this.ultTime > 0) this.balance = Math.min(this.balance, MAX_BALANCE - 5); // 九命貓魂
     this.sinceHit = 0;
   }
@@ -147,6 +167,7 @@ export class Drone {
     this.balance = 0; this.fallen = false; this.repair = 0; this.invuln = 0;
     this.dashCd = 0; this.dashTime = 0; this.skillCd = 0; this.boost = 0; this.heavy = 0;
     this.charge = 0; this.charging = false; this.power = 0; this.sideCd = 0; this.dodge = 0;
+    this.dashStock = this.maxDash; this.sideStock = this.maxSide; this.recover = 0; this.chargeBlock = 0; this.jammed = 0; this.shaken = 0;
     this.creaseFuel = this.creaseMax; this.creaseLock = false;
     this.vel.set(0, 0, 0); this.sinceHit = 99;
     this.body.rotation.set(0, 0, 0);
@@ -283,17 +304,23 @@ export class Drone {
 export function integrate(d: Drone, c: Control, dt: number, speedMul: number) {
   d.prevPos.copy(d.pos);
   d.invuln = Math.max(0, d.invuln - dt);
-  d.dashCd = Math.max(0, d.dashCd - dt);
+  // dash / sidestep stocks recharge one at a time
+  if (d.dashStock < d.maxDash) { d.dashCd -= dt; if (d.dashCd <= 0) { d.dashStock++; d.dashCd = d.dashStock < d.maxDash ? d.dashCooldown : 0; } }
+  if (d.sideStock < d.maxSide) { d.sideCd -= dt; if (d.sideCd <= 0) { d.sideStock++; d.sideCd = d.sideStock < d.maxSide ? d.sideCooldown : 0; } }
+  const wasPower = d.power > 0;
   d.dashTime = Math.max(0, d.dashTime - dt);
   d.skillCd = Math.max(0, d.skillCd - dt);
   d.boost = Math.max(0, d.boost - dt);
   d.heavy = Math.max(0, d.heavy - dt);
   d.ultTime = Math.max(0, d.ultTime - dt);
   d.power = Math.max(0, d.power - dt);
-  d.sideCd = Math.max(0, d.sideCd - dt);
+  if (wasPower && d.power <= 0) d.recover = 0.55; // 硬直 after a charged dash
+  d.recover = Math.max(0, d.recover - dt);
+  d.chargeBlock = Math.max(0, d.chargeBlock - dt);
+  d.jammed = Math.max(0, d.jammed - dt);
+  d.shaken = Math.max(0, d.shaken - dt);
   d.dodge = Math.max(0, d.dodge - dt);
   d.sinceSide += dt;
-  if (d.ultTime > 0 && d.faction.id === 'shiba') d.boost = Math.max(d.boost, 0.1);
   d.sinceHit += dt;
 
   if (d.fallen) {
@@ -309,7 +336,7 @@ export function integrate(d: Drone, c: Control, dt: number, speedMul: number) {
 
   if (d.sinceHit > 1.2) d.balance = Math.max(0, d.balance - 10 * dt);
 
-  const acc = d.accelRate * speedMul;
+  const acc = d.accelRate * speedMul * (d.recover > 0 ? 0.35 : 1);
   d.vel.x += c.dir.x * acc * dt;
   d.vel.z += c.dir.z * acc * dt;
   if (c.holdAlt) d.vel.y *= Math.exp(-dt * 5);
@@ -325,19 +352,31 @@ export function integrate(d: Drone, c: Control, dt: number, speedMul: number) {
   const vcap = 9 * speedMul;
   d.vel.y = THREE.MathUtils.clamp(d.vel.y, -vcap, vcap);
 
-  if (c.side && d.sideCd <= 0 && c.dir.lengthSq() > 0.01) {
+  const id = d.faction.id;
+  if (c.side && d.canSide && c.dir.lengthSq() > 0.01) {
     // 側閃: a quick hop sideways that shrugs off knocks; its own cooldown, so a feint can lead into a dash
     const dir = c.dir.clone().setY(0).normalize();
     const along = d.vel.x * dir.x + d.vel.z * dir.z;
-    d.vel.addScaledVector(dir, 11 - Math.min(0, along));
-    d.sideCd = d.sideCooldown; d.dodge = d.faction.id === 'bird' ? 0.45 : 0.35; d.sinceSide = 0;
-  } else if (c.dash && d.dashCd <= 0) {
+    if (id === 'bird') {
+      // 迴旋側閃: an arc that keeps (and adds to) forward speed
+      const fwd = new THREE.Vector3(d.vel.x, 0, d.vel.z);
+      const sp = fwd.length();
+      d.vel.addScaledVector(dir, 10 - Math.min(0, along));
+      if (sp > 1) d.vel.addScaledVector(fwd.divideScalar(sp), 3);
+    } else d.vel.addScaledVector(dir, (id === 'cat' ? 8 : 11) - Math.min(0, along));
+    if (d.sideStock === d.maxSide) d.sideCd = d.sideCooldown;
+    d.sideStock--;
+    d.dodge = id === 'bird' ? 0.45 : id === 'cat' ? 0.25 : 0.35; d.sinceSide = 0;
+  } else if (c.dash && d.canDash) {
     const dir = c.dashDir ? c.dashDir.clone() : c.dir.lengthSq() > 0.01 ? c.dir.clone().setY(0).normalize() : d.facing();
-    const p = THREE.MathUtils.clamp(c.dashPower, 0, 1) * (d.faction.id === 'cat' ? 1.25 : 1);
-    const combo = d.faction.id === 'shiba' && d.sinceSide < 0.7 ? 1.3 : 1; // 赤柴: sidestep into dash
-    d.vel.addScaledVector(dir, 13 * (1 + p * 0.7) * combo);
-    d.dashCd = d.dashCooldown; d.dashTime = 0.4 + p * 0.35;
-    d.powerLevel = p; d.power = p > 0 ? d.dashTime : 0;
+    const p = THREE.MathUtils.clamp(c.dashPower, 0, 1) * (id === 'cat' ? 1.25 : 1) * (d.jammed > 0 ? 0 : 1);
+    const base = id === 'shiba' ? 11.5 : 13; // 赤柴 dashes are shorter but come in pairs
+    d.vel.addScaledVector(dir, base * (1 + p * (id === 'bird' ? 0.9 : 0.7)) * (d.jammed > 0 ? 0.6 : 1));
+    if (d.dashStock === d.maxDash) d.dashCd = d.dashCooldown;
+    d.dashStock--;
+    if (p > 0) d.dashCd += p * 1.0; // a charged dash takes longer to come back
+    d.dashTime = (id === 'shiba' ? 0.32 : 0.4) + p * 0.35;
+    d.powerLevel = p; d.power = p > 0 ? d.dashTime : 0; d.shockUsed = false;
   }
   d.pos.addScaledVector(d.vel, dt);
 }
