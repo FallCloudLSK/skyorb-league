@@ -5,6 +5,7 @@ import {
   ARENA, ControlMode, CREASE, DIFFICULTY, Difficulty, DRONE_R, FACTIONS, FactionId, GOLDEN_SECONDS, HALF_OVERRIDE, MAX_BALANCE, Tactic, TACTICS, TACTIC_LABEL, ULT_NAME,
 } from './config';
 import { Control, Drone, emptyControl, integrate } from './drone';
+import { ChargeAura, RepairHolo, Trails } from './effects';
 import { Gyro } from './gyro';
 import { Hud } from './hud';
 import { Input } from './input';
@@ -16,10 +17,10 @@ export interface MatchSetup {
 }
 /**
  * time = two timed halves; score = first to 11 (switch at 6, deuce), with 3:00 / 4:30 cut-offs;
- * quick = one 3-minute period (playtest default); tutorial / practice = striker vs one keeper.
+ * quick = one 2-minute period (playtest default); tutorial / practice = striker vs one keeper.
  */
 export type MatchFormat = 'time' | 'score' | 'quick' | 'tutorial' | 'practice';
-export const QUICK_SECONDS = 180, QUICK_GOLDEN = 30;
+export const QUICK_SECONDS = 120, QUICK_GOLDEN = 30;
 /** Telemetry event codes, see telemetry.ts. */
 export type GameEvent = 'goal' | 'dash' | 'power' | 'side' | 'broken' | 'skill' | 'ult' | 'fall' | 'switch' | 'tactic' | 'foeTactic' | 'pause' | 'expel' | 'clash' | 'period' | 'tut';
 export interface Probe { x: number; y: number; z: number; mx: number; mz: number; up: number; dash: boolean; slot: number; fallen: boolean; bal: number; }
@@ -53,6 +54,10 @@ export class Game {
   private drones: Drone[] = [];
   private teams: [Drone[], Drone[]] = [[], []];
   private shadows = new Map<Drone, THREE.Mesh>();
+  private trails = new Trails();
+  private auras = new Map<Drone, ChargeAura>();
+  private holos = new Map<Drone, RepairHolo>();
+  private spawnTmp = new THREE.Vector3();
   private fx: Fx[] = [];
   private state: State = 'idle';
   private resumeState: State = 'play';
@@ -115,6 +120,7 @@ export class Game {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.input = new Input(canvas);
     this.buildWorld();
+    this.scene.add(this.trails.points);
     addEventListener('resize', () => this.resize());
     this.resize();
     requestAnimationFrame(this.frame);
@@ -225,6 +231,7 @@ export class Game {
     this.camera.aspect = w / h;
     this.camera.fov = w < h ? 80 : 62;
     this.camera.updateProjectionMatrix();
+    this.trails.setViewport(h);
   }
 
   // ---------------------------------------------------------------- match flow
@@ -233,6 +240,9 @@ export class Game {
     for (const d of this.drones) this.scene.remove(d.group);
     for (const m of this.shadows.values()) this.scene.remove(m);
     this.shadows.clear();
+    for (const a of this.auras.values()) this.scene.remove(a.group);
+    for (const h of this.holos.values()) this.scene.remove(h.group);
+    this.auras.clear(); this.holos.clear();
     this.drones = [];
     this.teams = [[], []];
     const fa = FACTIONS[setup.player], fb = FACTIONS[setup.enemy];
@@ -248,6 +258,9 @@ export class Game {
         sh.rotation.x = -Math.PI / 2;
         this.scene.add(sh);
         this.shadows.set(d, sh);
+        const aura = new ChargeAura(d.faction.color), holo = new RepairHolo(d);
+        this.auras.set(d, aura); this.holos.set(d, holo);
+        this.scene.add(aura.group, holo.group);
       }
     }
     this.hud.setTeams(this.teams[0], this.teams[1]);
@@ -290,6 +303,7 @@ export class Game {
       d.pos.set(x * s, y, z * s);
       d.prevPos.copy(d.pos);
       d.yaw = d.team === 0 ? Math.PI / 2 : -Math.PI / 2;
+      this.trails.forget(d);
     }
     this.applyBench();
     this.camYaw = Math.PI / 2;
@@ -428,6 +442,7 @@ export class Game {
         if (!ctl.hold || d.fallen || d.dashStock < wasDash) { d.charging = false; d.charge = 0; }
         if (d.chargeBlock > wasBlock + 0.1) { this.stats.broken[d.team]++; if (d.controlled) { this.hud.toast('蓄力被打斷', 1.2); this.onEvent('broken', this.mt()); } }
         if (d.power > 0 && d.role === 'striker') this.guidePowerShot(d, dt);
+        this.trails.track(d);
         if (!d.fallen && ctl.skill && this.state === 'play') this.useSkill(d, ctl);
         if (!d.fallen && ctl.ult && this.state === 'play') this.useUlt(d);
         if (!d.fallen && this.state === 'play') d.ult = Math.min(100, d.ult + dt * 0.8);
@@ -472,9 +487,17 @@ export class Game {
     }
 
     this.updateFx(dt);
+    this.trails.update(dt);
     for (const d of this.drones) {
       d.syncVisual(dt, this.t);
+      this.auras.get(d)!.update(d, dt);
+      // repair: after the tumble, the wreck fades out and a scan-line hologram rebuilds at the respawn point
+      const down = d.fallen && !d.benched ? d.faction.repairTime - d.repair : -1;
+      const holo = down > 0.8;
+      if (!d.benched) d.group.visible = !holo;
+      this.holos.get(d)!.update(this.spawnPoint(d, this.spawnTmp), holo, THREE.MathUtils.clamp(1 - d.repair / d.faction.repairTime, 0, 1), this.t);
       const sh = this.shadows.get(d)!;
+      sh.visible = !d.benched && !holo;
       sh.position.set(d.pos.x, 0.03, d.pos.z);
       const h = Math.max(0, d.pos.y);
       (sh.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.clamp(0.45 - h * 0.025, 0.08, 0.45);
@@ -751,10 +774,15 @@ export class Game {
     if (d.controlled && this.setup.mode === 'team') this.switchDelay = 0.6;
   }
 
-  private respawn(d: Drone) {
+  private spawnPoint(d: Drone, out: THREE.Vector3) {
     const s = d.team === 0 ? -1 : 1;
+    return out.set(s * (ARENA.goalX - 5), ARENA.goalY, (d.slot - 1) * 3);
+  }
+
+  private respawn(d: Drone) {
     d.resetFull();
-    d.pos.set(s * (ARENA.goalX - 5), ARENA.goalY, (d.slot - 1) * 3);
+    this.spawnPoint(d, d.pos);
+    this.trails.forget(d);
     d.prevPos.copy(d.pos);
     d.invuln = 1.5;
     if (d.team === 0) sfx.respawn();
@@ -868,7 +896,9 @@ export class Game {
     if (this.phase === 'normal' && this.elapsed >= SCORE_T1) {
       // 3:00: the leader's score + 2 becomes the target, deuce no longer applies
       this.phase = 'target';
-      this.target = Math.max(this.score[0], this.score[1]) + 2;
+      // leader + 2, but never past the normal winning score (11); with someone already on 11+, the next goal ahead wins
+      const lead = Math.max(this.score[0], this.score[1]);
+      this.target = Math.max(Math.min(SCORE_WIN, lead + 2), lead + 1);
       sfx.whistle();
       this.hud.banner('3 分鐘到！', `先到 ${this.target} 分獲勝（取消 Deuce）`, 2.2);
     } else if (this.phase === 'target' && this.elapsed >= SCORE_T2) {
