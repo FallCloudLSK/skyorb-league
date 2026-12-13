@@ -1,0 +1,8 @@
+{
+  "name": "skyorb-export",
+  "private": true,
+  "type": "module",
+  "description": "Downloads playtest records from Firestore to CSV/JSON on your own computer.",
+  "scripts": { "export": "node export.mjs" },
+  "dependencies": { "firebase-admin": "^14.6.0" }
+}

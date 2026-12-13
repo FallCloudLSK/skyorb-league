@@ -14,8 +14,24 @@ export interface MatchSetup {
   mode: ControlMode; tracking: boolean; gyro: boolean; half: number;
   format: MatchFormat;
 }
-/** time = two timed halves; score = first to 11 (switch at 6, deuce), with 3:00 / 4:30 cut-offs */
-export type MatchFormat = 'time' | 'score';
+/**
+ * time = two timed halves; score = first to 11 (switch at 6, deuce), with 3:00 / 4:30 cut-offs;
+ * quick = one 3-minute period (playtest default); tutorial / practice = striker vs one keeper.
+ */
+export type MatchFormat = 'time' | 'score' | 'quick' | 'tutorial' | 'practice';
+export const QUICK_SECONDS = 180, QUICK_GOLDEN = 30;
+/** Telemetry event codes, see telemetry.ts. */
+export type GameEvent = 'goal' | 'dash' | 'power' | 'side' | 'broken' | 'skill' | 'ult' | 'fall' | 'switch' | 'tactic' | 'foeTactic' | 'pause' | 'expel' | 'clash' | 'period' | 'tut';
+export interface Probe { x: number; y: number; z: number; mx: number; mz: number; up: number; dash: boolean; slot: number; fallen: boolean; bal: number; }
+
+const TUTORIAL = [
+  { title: '移動', text: '用搖桿（電腦 WASD）往前飛一段距離' },
+  { title: '升降', text: '用升降推桿（電腦 空白鍵 / Shift）上下飛' },
+  { title: '衝刺', text: '點一下衝刺鍵（電腦 F 或滑鼠左鍵）' },
+  { title: '蓄力衝刺', text: '按住衝刺鍵到發光，再放開' },
+  { title: '穿環得分', text: '從正面穿過對方的球門環（射門輔助會幫你對準）' },
+  { title: '對上守門員', text: '守門員上場了！試試蓄力射門、側閃騙開它，或等它禁區超時' },
+];
 const SCORE_WIN = 11, SCORE_SWITCH = 6, SCORE_T1 = 180, SCORE_T2 = 270;
 type State = 'idle' | 'countdown' | 'play' | 'goal' | 'halftime' | 'end' | 'paused';
 
@@ -79,6 +95,19 @@ export class Game {
   private goalMeshes: THREE.Mesh[] = [];
   onEnd: (result: { score: number[]; setup: MatchSetup }) => void = () => {};
   onPause: (paused: boolean) => void = () => {};
+  /** Telemetry hooks: discrete events (t = match seconds) and a 4 Hz probe of the player's drone. */
+  onEvent: (e: GameEvent, ...a: (number | string)[]) => void = () => {};
+  onSample: (p: Probe) => void = () => {};
+  onFrame: (dt: number) => void = () => {};
+  private sampleT = 0;
+  private lastInp: { mx: number; mz: number; up: number; dash: boolean } = { mx: 0, mz: 0, up: 0, dash: false };
+  private tutStep = 0;
+  private tutAcc = 0;
+  private tutStart = new THREE.Vector3();
+  private get solo() { return this.setup.format === 'tutorial' || this.setup.format === 'practice'; }
+  /** Match seconds since kickoff (pauses excluded). */
+  get matchTime() { return this.t - this.t0; }
+  private t0 = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -222,12 +251,18 @@ export class Game {
       }
     }
     this.hud.setTeams(this.teams[0], this.teams[1]);
+    this.hud.hint('');
     this.score = [0, 0];
     this.half = 1;
     this.golden = false;
     this.elapsed = 0; this.switched = false; this.phase = 'normal'; this.target = SCORE_WIN; this.lastBig = -1; this.shake = 0;
-    this.halfLen = HALF_OVERRIDE || setup.half;
-    this.clock = this.halfLen;
+    this.halfLen = setup.format === 'quick' ? HALF_OVERRIDE || QUICK_SECONDS : HALF_OVERRIDE || setup.half;
+    this.t0 = this.t; this.sampleT = 0; this.tutStep = 0; this.tutAcc = 0;
+    // practice / tutorial: only our striker and their keeper fly; the tutorial adds the keeper at the last step
+    for (const d of this.drones) d.benched = this.solo && !(d.team === 0 && d.slot === 0) && !(d.team === 1 && d.slot === 1 && setup.format === 'practice');
+    document.body.classList.toggle('solo', this.solo);
+    this.clock = this.solo ? 0 : this.halfLen;
+    this.tutShown = -1;
     this.tactic = 'balanced';
     this.foeTactic = 'balanced';
     this.foeTacticT = 10;
@@ -256,16 +291,29 @@ export class Game {
       d.prevPos.copy(d.pos);
       d.yaw = d.team === 0 ? Math.PI / 2 : -Math.PI / 2;
     }
+    this.applyBench();
     this.camYaw = Math.PI / 2;
     this.setState('countdown');
   }
 
   private setState(s: State) { this.state = s; this.stateTime = 0; }
 
+  private applyBench() {
+    for (const d of this.drones) {
+      d.group.visible = !d.benched;
+      const sh = this.shadows.get(d);
+      if (sh) sh.visible = !d.benched;
+      if (!d.benched) continue;
+      d.fallen = true; d.repair = 1e9; d.vel.set(0, 0, 0);
+      d.pos.set(d.pos.x, -50, d.pos.z); d.prevPos.copy(d.pos);
+    }
+  }
+
   private setControlled(d: Drone) {
     if (this.controlled) this.controlled.controlled = false;
     this.controlled = d;
     d.controlled = true;
+    if (this.setup && this.state !== 'idle') this.onEvent('switch', this.mt(), d.slot);
   }
 
   private toStriker() {
@@ -293,10 +341,18 @@ export class Game {
 
   togglePause() {
     if (this.state === 'paused') { this.state = this.resumeState; this.onPause(false); }
-    else if (this.state !== 'idle' && this.state !== 'end') { this.resumeState = this.state; this.state = 'paused'; this.onPause(true); }
+    else if (this.state !== 'idle' && this.state !== 'end') { this.resumeState = this.state; this.state = 'paused'; this.onPause(true); this.onEvent('pause', this.mt()); }
   }
 
-  quit() { this.setState('idle'); this.hud.show(false); }
+  quit() { this.setState('idle'); this.hud.show(false); document.body.classList.remove('solo'); }
+
+  /** Ends practice from the pause menu (counts as finished, not abandoned). */
+  endPractice() { if (this.setup?.format === 'practice' && this.state !== 'idle' && this.state !== 'end') this.finish(); }
+
+  /** Seconds since kickoff, one decimal, for telemetry. */
+  private mt() { return Math.round((this.t - this.t0) * 10) / 10; }
+  get isLive() { return this.state !== 'idle' && this.state !== 'end'; }
+  get currentScore() { return [...this.score]; }
 
   // ---------------------------------------------------------------- loop
   private frame = (now: number) => {
@@ -304,6 +360,7 @@ export class Game {
     const dt = Math.min(0.05, (now - this.last) / 1000);
     this.last = now;
     if (this.state !== 'paused') this.t += dt;
+    if (this.state !== 'idle' && this.state !== 'paused') this.onFrame(dt);
     // fixed-ish substeps (<= 1/60 s) so fast drones can't tunnel through each other on slow devices
     const n = Math.ceil((dt * TIME_SCALE) / (1 / 60) - 1e-6);
     for (let i = 0; i < n; i++) this.step((dt * TIME_SCALE) / n);
@@ -313,6 +370,7 @@ export class Game {
   private step(dt: number) {
     const inp = this.input.read(dt);
     if (this.state === 'idle') { this.idleCamera(dt); return; }
+    this.lastInp = { mx: inp.mx, mz: inp.mz, up: inp.up, dash: inp.dashHeld };
     if (inp.pause) this.togglePause();
     if (this.state === 'paused' || this.state === 'end') { this.updateCamera(dt, inp.camDelta, true); return; }
     this.stateTime += dt;
@@ -322,8 +380,10 @@ export class Game {
       if (inp.toGuard) this.toGuard();
     }
     if (inp.track) { this.tracking = !this.tracking; this.trackOffset = 0; this.hud.banner(this.tracking ? '追蹤視角：開' : '追蹤視角：關', '', 0.8); }
+    const tBefore = this.tactic;
     if (inp.tactic) this.tactic = TACTICS[(TACTICS.indexOf(this.tactic) + 1) % TACTICS.length];
     if (inp.tacticPick) this.tactic = TACTICS[inp.tacticPick - 1];
+    if (this.tactic !== tBefore) this.onEvent('tactic', this.mt(), this.tactic);
 
     const live = this.state === 'play' || this.state === 'goal';
     if (this.state === 'countdown') {
@@ -335,7 +395,7 @@ export class Game {
 
     if (live) {
       this.buildPlayerControl(inp, dt);
-      if (this.state === 'play') this.updateFoeTactic(dt);
+      if (this.state === 'play' && !this.solo) this.updateFoeTactic(dt);
       const aim = DIFFICULTY[this.setup.difficulty].aim;
       for (const team of [0, 1] as const) {
         const view: TeamView = {
@@ -344,12 +404,14 @@ export class Game {
         };
         for (const d of this.teams[team]) {
           if (d.fallen || (d === this.controlled && !DEMO)) continue;
+          if (this.setup.format === 'tutorial' && team === 1 && this.tutStep < 5) { Object.assign(d.ai, emptyControl()); continue; }
           const a = team === 0 && !DEMO ? 0.85 : aim;
           if (d.role === 'striker') thinkStriker(d, view, a, dt); else thinkGuard(d, view, a, dt);
         }
       }
       const enemyMul = DIFFICULTY[this.setup.difficulty].speed;
       for (const d of this.drones) {
+        if (d.benched) continue;
         const ctl: Control = this.state === 'goal' ? this.idleCtl : d === this.controlled && !DEMO ? this.playerCtl : d.ai;
         // 蓄力: holding dash (when it is ready) charges a power dash and slows the drone
         if (ctl.hold && !d.fallen && d.canCharge && this.state === 'play') {
@@ -359,12 +421,12 @@ export class Game {
         const wasDash = d.dashStock, wasSide = d.sideStock, wasBlock = d.chargeBlock;
         integrate(d, ctl, dt, d.team === 1 || DEMO ? enemyMul : d === this.controlled ? 1 : 0.92);
         if (d.dashStock < wasDash) {
-          if (d.controlled) sfx.dash();
+          if (d.controlled) { sfx.dash(); this.tutOnDash(d.power > 0); this.onEvent(d.power > 0 ? 'power' : 'dash', this.mt(), Math.round(d.powerLevel * 10) / 10); }
           if (d.power > 0) { this.stats.power[d.team]++; this.spawnFx(d.pos, d.faction.color, 2 + d.powerLevel * 2, 0.35); }
         }
-        if (d.sideStock < wasSide) { this.stats.side[d.team]++; if (d.controlled) sfx.dash(); this.spawnFx(d.pos, 0xffffff, 1.2, 0.2); }
+        if (d.sideStock < wasSide) { this.stats.side[d.team]++; if (d.controlled) { sfx.dash(); this.onEvent('side', this.mt()); } this.spawnFx(d.pos, 0xffffff, 1.2, 0.2); }
         if (!ctl.hold || d.fallen || d.dashStock < wasDash) { d.charging = false; d.charge = 0; }
-        if (d.chargeBlock > wasBlock + 0.1) { this.stats.broken[d.team]++; if (d.controlled) this.hud.toast('蓄力被打斷', 1.2); }
+        if (d.chargeBlock > wasBlock + 0.1) { this.stats.broken[d.team]++; if (d.controlled) { this.hud.toast('蓄力被打斷', 1.2); this.onEvent('broken', this.mt()); } }
         if (d.power > 0 && d.role === 'striker') this.guidePowerShot(d, dt);
         if (!d.fallen && ctl.skill && this.state === 'play') this.useSkill(d, ctl);
         if (!d.fallen && ctl.ult && this.state === 'play') this.useUlt(d);
@@ -377,13 +439,15 @@ export class Game {
       this.updateCrease(dt);
       this.updateDrafting();
       for (let it = 0; it < 2; it++) this.collideDrones();
-      for (const d of this.drones) { this.collideArena(d); this.collideGoals(d); }
+      for (const d of this.drones) { if (d.benched) continue; this.collideArena(d); this.collideGoals(d); }
       for (const d of this.drones) {
         if (!d.fallen && d.balance >= MAX_BALANCE) this.fall(d);
-        else if (d.fallen && d.repair <= 0) this.respawn(d);
+        else if (d.fallen && d.repair <= 0 && !d.benched) this.respawn(d);
       }
       if (this.state === 'play') this.checkGoals();
-      if (this.state === 'play') {
+      if (this.state === 'play' && this.setup.format === 'tutorial') this.tickTutorial(dt);
+      if (this.state === 'play' && this.setup.format === 'practice') this.clock += dt;
+      else if (this.state === 'play' && this.setup.format !== 'tutorial') {
         if (this.setup.format === 'score') this.tickScoreFormat(dt);
         else {
           this.clock -= dt;
@@ -391,6 +455,12 @@ export class Game {
         }
       }
       if (this.state === 'play') this.bigCountdown();
+      this.sampleT += dt;
+      if (this.sampleT >= 0.25) {
+        this.sampleT -= 0.25;
+        const c = this.controlled, i = this.lastInp;
+        this.onSample({ x: c.pos.x, y: c.pos.y, z: c.pos.z, mx: i.mx, mz: i.mz, up: i.up, dash: i.dash, slot: c.slot, fallen: c.fallen, bal: c.balance });
+      }
     }
 
     if (this.state === 'goal' && this.stateTime > 2.6) this.afterGoal();
@@ -511,6 +581,7 @@ export class Game {
         if (d.creaseFuel <= 0) {
           d.creaseFuel = 0; d.creaseLock = true;
           this.stats.expel[d.team]++;
+          this.onEvent('expel', this.mt(), d.team, d.slot);
           if (d.team === 0) this.hud.banner('禁區超時', `${d.name} 被球門力場推出`, 1.1);
           this.spawnFx(d.pos, 0xff4d4d, 2.5, 0.4);
         }
@@ -565,6 +636,7 @@ export class Game {
       const next = this.pickTactic(this.score[1] - this.score[0]);
       if (next !== this.foeTactic) {
         this.foeTactic = next;
+        this.onEvent('foeTactic', this.mt(), next);
         if (!DEMO) this.hud.toast(`敵方戰術：${TACTIC_LABEL[next]}`);
       }
     }
@@ -576,7 +648,7 @@ export class Game {
 
   private pickTactic(lead: number): Tactic {
     if (this.setup.difficulty === 'easy') return 'balanced';
-    const late = this.setup.format === 'score' ? this.phase !== 'normal' || this.elapsed > 140 : this.golden || (this.half === 2 && this.clock < 45);
+    const late = this.setup.format === 'score' ? this.phase !== 'normal' || this.elapsed > 140 : this.golden || ((this.half === 2 || this.setup.format === 'quick') && this.clock < 45);
     const w: Record<Tactic, number> = { balanced: 3, attack: 1, press: 0.7, defend: 0.8 };
     if (lead >= 2 || (lead >= 1 && late)) { w.defend = 3; w.attack = 0.3; w.press = 0.3; }
     if (lead <= -1 && late) { w.attack = 3; w.press = 2.5; w.defend = 0; }
@@ -589,6 +661,7 @@ export class Game {
     if (d.ult < 100) return;
     d.ult = 0;
     this.stats.ult[d.team]++;
+    if (d.controlled || d.team === 1) this.onEvent('ult', this.mt(), d.team, d.controlled ? 1 : 0);
     const col = d.faction.color;
     if (d.team === 0) sfx.goal();
     if (d.controlled) this.hud.banner(ULT_NAME[d.faction.id], '', 1.2);
@@ -619,6 +692,7 @@ export class Game {
     if (d.skillCd > 0) return;
     d.skillCd = d.skillCooldown;
     this.stats.skill[d.team]++;
+    if (d.controlled) this.onEvent('skill', this.mt());
     if (d.controlled || d.team === 0) sfx.skill();
     const id = d.faction.id;
     const col = d.faction.color;
@@ -668,6 +742,7 @@ export class Game {
   private fall(d: Drone) {
     d.fallen = true;
     this.stats.falls[d.team]++;
+    this.onEvent('fall', this.mt(), d.team, d.slot, d.controlled ? 1 : 0, Math.round(d.pos.x), Math.round(d.pos.z));
     d.repair = d.faction.repairTime;
     d.vel.y = 3;
     d.tumble.set((Math.random() - 0.5) * 14, 0, (Math.random() - 0.5) * 14);
@@ -693,10 +768,17 @@ export class Game {
       const gx = ARENA.goalX * s;
       if ((d.prevPos.x - gx) * s < 0 && (d.pos.x - gx) * s >= 0 && Math.hypot(d.pos.y - ARENA.goalY, d.pos.z) < ARENA.ringR) {
         this.score[team]++;
+        if (this.setup.format === 'tutorial') {
+          if (team === 0 && this.tutStep >= 4) { this.setState('goal'); sfx.goal(); this.hud.banner('GOAL!', '', 1.6); this.tutPending = true; }
+          else { this.score[team]--; }
+          if (team === 0 && this.tutStep >= 4) { this.onEvent('goal', this.mt(), team, 'tut'); return; }
+          continue;
+        }
         const how = d.power > 0 ? 'power' : d.sinceSide < 1.2 ? 'feint' : d.dashTime > 0 ? 'dash' : 'fly';
         const keeper = keeperOf(this.teams[1 - team], gx);
         const defT = team === 0 ? this.foeTactic : this.demoTactic;
         this.stats.goals.push({ team, how: how + (keeper ? (keeper.braced ? '+keeper' : keeper.creaseLock ? '+locked' : '+guard') : '+open') + '/' + defT + '/down' + this.teams[1 - team].filter((x) => x.fallen && x.role === 'guard').length, t: Math.round(this.t) });
+        this.onEvent('goal', this.mt(), team, how + (keeper ? (keeper.braced ? '+keeper' : '+guard') : '+open'), d.controlled ? 1 : 0);
         for (const m of this.teams[1 - team]) m.ult = Math.min(100, m.ult + 12); // the side that conceded gets a little back
         this.setState('goal');
         sfx.goal();
@@ -708,15 +790,61 @@ export class Game {
     }
   }
 
+  private tutShow() {
+    const s = TUTORIAL[this.tutStep];
+    this.hud.banner(`教學 ${this.tutStep + 1}/${TUTORIAL.length}：${s.title}`, s.text, 3.2);
+    this.hud.hint(`${this.tutStep + 1}/${TUTORIAL.length} ${s.title}：${s.text}`);
+    this.onEvent('tut', this.mt(), this.tutStep);
+  }
+
+  /** Each step watches for the move it teaches, then moves on. Step 5 is passed by checkGoals(). */
+  private tickTutorial(dt: number) {
+    const me = this.teams[0][0];
+    if (this.tutShown !== this.tutStep) { this.tutShown = this.tutStep; this.tutStart.copy(me.pos); this.tutShow(); }
+    let done = false;
+    if (this.tutStep === 0) done = me.pos.distanceTo(this.tutStart) > 8;
+    else if (this.tutStep === 1) { this.tutAcc += Math.abs(me.vel.y) * dt; done = this.tutAcc > 4; }
+    if (done) this.tutNext();
+  }
+
+  private tutShown = -1;
+  private tutNext() {
+    sfx.respawn();
+    this.tutStep++; this.tutAcc = 0;
+    if (this.tutStep >= TUTORIAL.length) {
+      this.hud.hint('');
+      this.hud.banner('教學完成！', '可以開始快速賽了', 2.5);
+      this.finish();
+      return;
+    }
+    if (this.tutStep === 5) {
+      const k = this.teams[1][1];
+      k.benched = false; k.resetFull();
+      k.group.visible = true; this.shadows.get(k)!.visible = true;
+      k.pos.set(ARENA.goalX - 1.2, ARENA.goalY, 0); k.prevPos.copy(k.pos); k.vel.set(0, 0, 0);
+    }
+  }
+
+  /** Tutorial steps 3 and 4 react to the player's dashes. */
+  private tutOnDash(power: boolean) {
+    if (this.setup.format !== 'tutorial' || this.state !== 'play') return;
+    if ((this.tutStep === 2 && !power) || (this.tutStep === 3 && power) || (this.tutStep === 2 && power)) this.tutNext();
+  }
+
   /** Seconds left in the current timed stage (-1 = none). */
+  private tutPending = false;
   private remaining(): number {
-    if (this.setup.format === 'time') return this.clock;
+    if (this.solo) return -1;
+    if (this.setup.format === 'time' || this.setup.format === 'quick') return this.clock;
     if (this.phase === 'normal') return SCORE_T1 - this.elapsed;
     if (this.phase === 'target') return SCORE_T2 - this.elapsed;
     return -1;
   }
 
   private phaseLabel(): string {
+    if (this.setup.format === 'tutorial') return '新手教學';
+    if (this.setup.format === 'practice') return `射門練習 · ${Math.floor(this.clock / 60)}:${String(Math.floor(this.clock % 60)).padStart(2, '0')}`;
+    if (this.setup.format === 'quick') return this.golden ? '黃金進球' : '快速賽';
     if (this.setup.format === 'time') return this.golden ? '黃金進球' : this.half === 1 ? '上半場' : '下半場';
     if (this.phase === 'normal') return `${this.half === 1 ? '上' : '下'}半場 · ${SCORE_WIN} 分制`;
     if (this.phase === 'target') return `先到 ${this.target} 分`;
@@ -762,7 +890,9 @@ export class Game {
   }
 
   private afterGoal() {
-    if (this.setup.format === 'time') {
+    if (this.setup.format === 'tutorial') { if (this.tutPending) { this.tutPending = false; this.kickoff(false); this.tutNext(); } return; }
+    if (this.setup.format === 'practice') { this.kickoff(false); return; }
+    if (this.setup.format === 'time' || this.setup.format === 'quick') {
       if (this.golden) this.finish(); else this.kickoff(false);
       return;
     }
@@ -782,7 +912,8 @@ export class Game {
   private endPeriod() {
     sfx.whistle();
     if (this.golden) { this.finish(); return; }
-    if (this.half === 1) {
+    this.onEvent('period', this.mt(), this.half);
+    if (this.half === 1 && this.setup.format !== 'quick') {
       this.half = 2;
       this.clock = this.halfLen;
       this.setState('halftime');
@@ -792,7 +923,7 @@ export class Game {
     }
     if (this.score[0] === this.score[1]) {
       this.golden = true;
-      this.clock = GOLDEN_SECONDS;
+      this.clock = this.setup.format === 'quick' ? QUICK_GOLDEN : GOLDEN_SECONDS;
       this.setState('halftime');
       this.hud.banner('平手！', '進入黃金進球延長賽', 3);
       return;
@@ -841,6 +972,7 @@ export class Game {
             toA += 30; toB += 30;
             a.power = 0; b.power = 0;
             this.stats.clash++;
+            this.onEvent('clash', this.mt());
             this.spawnFx(a.pos.clone().addScaledVector(n, DRONE_R), 0xffffff, 4, 0.4);
             if (a.team === 0 || b.team === 0) this.hud.banner('對撞！', '', 0.7);
           }

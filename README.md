@@ -14,6 +14,13 @@ npm run build    # 輸出到 dist/
 
 網址參數：`?half=60` 把半場改成 60 秒；`?demo` 讓 AI 代打玩家的無人機（展示或測試用）；`?demo&ts=8` 以 8 倍速跑 AI 對戰，`window.__skyorb.stats` 有每球的得分方式統計，可用來調平衡。
 
+## 試玩數據（Firebase）
+
+- `src/firebase.ts`：Firebase 設定（專案 `skyorb`）、匿名登入、Firestore 寫入；延遲載入，Firebase 連不上時遊戲照常運作。App Check 的 reCAPTCHA Enterprise 金鑰填在 `APP_CHECK_SITE_KEY`。
+- `src/telemetry.ts`：每場的摘要、事件紀錄、玩家機體每秒 4 次取樣。先存在 localStorage 的待傳區，上傳時 gzip 壓縮（一場約 5～40 KB）。網址加 `?tester=代碼` 可替測試者分組。
+- Firestore 集合：`matches/{id}`、`feedback/{matchId}`、`players/{uid}`。安全規則在 `firestore.rules`：玩家只能寫自己的紀錄，誰都不能讀。
+- 下載分析：`cd tools && npm install && node export.mjs 服務帳戶金鑰.json`，輸出到 `tools/out/`（`matches.csv`、`feedback.csv`、`players.csv`、每場 JSON）。只抓上次之後的新資料，可用 Windows 工作排程器每天跑。金鑰不要放進儲存庫。
+
 ## 部署到 GitHub Pages
 
 推上 `main` 分支後，`.github/workflows/deploy.yml` 會自動建置並發布。第一次需要在儲存庫的 Settings → Pages 把 Source 設為 **GitHub Actions**。

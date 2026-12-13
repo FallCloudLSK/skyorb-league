@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "firebase": "^13.5.0",
     "three": "^0.187.0"
   },
   "devDependencies": {

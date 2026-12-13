@@ -17,12 +17,20 @@ export interface SaveData {
   draws: number;
   goals: number;
   settings: Settings;
+  /** playtest progress: matches finished, badges, per-faction record */
+  played: number;
+  tutorialDone: boolean;
+  powerGoal: boolean;
+  feedbackCount: number;
+  byFaction: Partial<Record<FactionId, { w: number; d: number; l: number }>>;
+  practiceBest: number;
 }
 
 const KEY = 'skyorb-save-v1';
 const fresh = (): SaveData => ({
   version: 1, lastFaction: 'cat', wins: 0, losses: 0, draws: 0, goals: 0,
-  settings: { difficulty: 'normal', half: 120, mode: 'team', assist: true, tracking: true, gyro: false, format: 'time' },
+  settings: { difficulty: 'normal', half: 120, mode: 'striker', assist: true, tracking: true, gyro: false, format: 'quick' },
+  played: 0, tutorialDone: false, powerGoal: false, feedbackCount: 0, byFaction: {}, practiceBest: 0,
 });
 
 export function loadSave(): SaveData {
@@ -30,7 +38,9 @@ export function loadSave(): SaveData {
     const raw = localStorage.getItem(KEY);
     if (!raw) return fresh();
     const f = fresh(), d = JSON.parse(raw);
-    return { ...f, ...d, settings: { ...f.settings, ...(d.settings ?? {}) } };
+    const out: SaveData = { ...f, ...d, settings: { ...f.settings, ...(d.settings ?? {}) } };
+    if (d.played === undefined) out.settings.format = 'quick'; // save from before the playtest build
+    return out;
   } catch {
     return fresh();
   }

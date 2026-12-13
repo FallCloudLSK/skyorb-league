@@ -32,6 +32,7 @@
     </div>
     <div id="banner" class="hidden"><div id="banner-text"></div><div id="banner-sub"></div></div>
     <div id="toast" class="hidden"></div>
+    <div id="hint" class="hidden"></div>
     <div id="bigcount"></div>
     <div id="crease-a" class="crease"><i></i><span></span></div>
     <div id="crease-b" class="crease"><i></i><span></span></div>
@@ -57,8 +58,12 @@
   <!-- main menu -->
   <div id="menu" class="overlay">
     <div class="panel">
-      <h1>飛球聯盟<small>SkyOrb League</small></h1>
-      <p class="tag">原型版 v0.6 · 3 對 3 無人機足球</p>
+      <h1>飛球聯盟<small>SkyOrb League</small> <b class="trial">試玩版</b></h1>
+      <p class="tag"><span class="ver"></span> · 3 對 3 無人機足球</p>
+      <div class="modes">
+        <button id="btn-tutorial" class="mode">🎓 新手教學<small>約 1 分鐘</small></button>
+        <button id="btn-practice" class="mode">🎯 射門練習<small>對上一名守門員</small></button>
+      </div>
       <h2>選擇你的族群</h2>
       <div id="factions" class="factions"></div>
       <h2>對手族群</h2>
@@ -67,7 +72,8 @@
         <label>難度 <select id="difficulty"></select></label>
         <label>賽制
           <select id="format">
-            <option value="time">時間制</option>
+            <option value="quick">快速賽（3 分鐘）</option>
+            <option value="time">完整賽（上下半場）</option>
             <option value="score">分數制（11 分）</option>
           </select>
         </label>
@@ -85,8 +91,23 @@
         <label class="check touch-only"><input type="checkbox" id="gyro" /> 陀螺儀轉視角</label>
       </div>
       <p id="gyro-note" class="note hidden"></p>
+      <p id="novice-note" class="note hidden">新手前 2 場預設「輕鬆」難度，可自行調整。</p>
       <button id="start" class="primary">開始比賽</button>
       <button id="fullscreen" class="touch-only-block">全螢幕遊玩（隱藏網址列）</button>
+      <details class="help" id="tester">
+        <summary>我的戰績與徽章</summary>
+        <div id="record"></div>
+        <div id="badges" class="badges"></div>
+      </details>
+      <details class="help">
+        <summary>試玩測試設定</summary>
+        <p class="small">試玩版會匿名記錄比賽過程（操作、事件、裝置與畫面流暢度）並上傳，用來改善遊戲，不含個人資料。</p>
+        <div class="row">
+          <label>測試者暱稱（選填） <input id="nick" maxlength="20" placeholder="讓開發者認得你" /></label>
+          <label class="check"><input type="checkbox" id="upload" checked /> 上傳匿名遊玩數據</label>
+        </div>
+        <p class="small" id="tester-code"></p>
+      </details>
       <details class="help">
         <summary>操作說明與規則</summary>
         <ul>
@@ -103,11 +124,13 @@
           <li><b>手機</b>：左下搖桿移動、右側推桿按住上下拖曳控制升降、衝刺與技能按鈕、「射手」「護衛」切換，拖曳畫面空白處轉視角，可開啟陀螺儀。請橫向持機。</li>
           <li><b>射門輔助</b>：射手朝對方球門飛時，自動對準球門高度與中心線；在球門前衝刺會直接朝球門中心「射門衝刺」，衝刺中不容易被撞歪。護衛衝刺時會自動追向鎖定的敵機。</li>
           <li><b>大絕</b>：按鈕上寫著自己族群的大絕名稱。開場能量為 0，隨時間、撞擊慢慢累積，外框繞滿一圈即可施放，不限次數；被進球的一方會補一點能量。</li>
-          <li><b>賽制</b>：時間制為上下半場（90 或 120 秒）。分數制為 11 分制：任一隊先拿 6 分時交換半場（全隊修復），先到 11 分且領先 2 分獲勝（10:10 起 Deuce）；比賽滿 3 分鐘仍未分勝負，改成「目前最高分 + 2」先到者獲勝並取消 Deuce；滿 4 分 30 秒時高分者獲勝，同分則下一球決勝。每個階段最後 10 秒有大字倒數。</li>
+          <li><b>快速賽</b>：一場 3 分鐘，不分上下半場；平手進入 30 秒黃金進球，仍平手則和局。</li>
+          <li><b>賽制</b>：完整賽為上下半場（90 或 120 秒）。分數制為 11 分制：任一隊先拿 6 分時交換半場（全隊修復），先到 11 分且領先 2 分獲勝（10:10 起 Deuce）；比賽滿 3 分鐘仍未分勝負，改成「目前最高分 + 2」先到者獲勝並取消 Deuce；滿 4 分 30 秒時高分者獲勝，同分則下一球決勝。每個階段最後 10 秒有大字倒數。</li>
           <li><b>追蹤視角</b>：射手的鏡頭自動對準敵方球門，護衛自動對準敵方射手，搖桿往前就是朝目標飛。拖曳畫面可暫時偏移，放開後回正。</li>
           <li><b>只控制射手</b>：你只操控射手，護衛由 AI 負責；射手跌落時鏡頭停在復活點等待。</li>
         </ul>
       </details>
+      <footer class="credits">飛球聯盟 SkyOrb League · 試玩版 <span class="ver"></span> · <span id="build-date"></span> · by FallCloud &amp; Claude</footer>
     </div>
   </div>
 
@@ -115,6 +138,7 @@
     <div class="panel narrow">
       <h2>暫停</h2>
       <button id="resume" class="primary">繼續</button>
+      <button id="end-practice" class="hidden">結束練習</button>
       <button id="fullscreen2" class="touch-only-block">全螢幕</button>
       <button id="to-menu">回主選單</button>
     </div>
@@ -125,6 +149,23 @@
       <h2 id="end-title"></h2>
       <p id="end-score" class="bigscore"></p>
       <p id="end-record"></p>
+      <p id="end-badge" class="badge-new hidden"></p>
+      <div id="fb">
+        <button id="fb-open">給點意見（10 秒）</button>
+        <div id="fb-form" class="hidden">
+          <p class="q">這場好玩嗎？</p>
+          <div id="fb-stars" class="chips stars"></div>
+          <p class="q">最卡的地方（可複選）</p>
+          <div id="fb-tags" class="chips"></div>
+          <div id="fb-again-wrap" class="hidden">
+            <p class="q">你會想再玩嗎？</p>
+            <div id="fb-again" class="chips"></div>
+          </div>
+          <textarea id="fb-text" maxlength="300" rows="2" placeholder="想說的話（選填，300 字內）"></textarea>
+          <button id="fb-send" disabled>送出意見</button>
+        </div>
+        <p id="fb-done" class="note hidden">謝謝你的意見！</p>
+      </div>
       <button id="again" class="primary">再來一場</button>
       <button id="end-menu">回主選單</button>
     </div>

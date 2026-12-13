@@ -1,0 +1,48 @@
+rules_version = '2';
+// 飛球聯盟 SkyOrb League — playtest rules.
+// Players (anonymous sign-in) can only write their own records and can never read anyone's data.
+// The export script uses the Admin SDK, which bypasses these rules.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function mine() {
+      return request.auth != null
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.at == request.time
+        && (resource == null || resource.data.uid == request.auth.uid);
+    }
+
+    // one document per match: summary fields + gzip/base64 event log (usually 15-40 KB)
+    match /matches/{id} {
+      allow create, update: if mine()
+        && id.size() <= 40
+        && request.resource.data.v is string
+        && request.resource.data.blob is string
+        && request.resource.data.blob.size() < 600000;
+      allow read, delete: if false;
+    }
+
+    // post-match feedback, keyed by the match id
+    match /feedback/{id} {
+      allow create, update: if mine()
+        && id.size() <= 40
+        && request.resource.data.stars is int
+        && request.resource.data.stars >= 1 && request.resource.data.stars <= 5
+        && request.resource.data.text is string && request.resource.data.text.size() <= 300
+        && request.resource.data.tags is list && request.resource.data.tags.size() <= 10;
+      allow read, delete: if false;
+    }
+
+    // one profile per anonymous player (nickname, invite code, matches played)
+    match /players/{uid} {
+      allow create, update: if mine()
+        && uid == request.auth.uid
+        && request.resource.data.nick is string && request.resource.data.nick.size() <= 20
+        && request.resource.data.tester is string && request.resource.data.tester.size() <= 24;
+      allow read, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
