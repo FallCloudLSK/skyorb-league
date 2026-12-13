@@ -71,6 +71,8 @@ export class Drone {
   smooth = new THREE.Vector3(); // AI keeper's lagged read of the striker
   tumble = new THREE.Vector3();
   controlled = false;
+  /** Left out of this match (practice / tutorial): hidden, never respawns. */
+  benched = false;
   ai = emptyControl();
 
   constructor(

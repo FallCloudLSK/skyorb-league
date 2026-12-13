@@ -115,6 +115,13 @@ export class Hud {
     if (sec) sec.textContent = frac > 0 ? left.toFixed(left < 1 ? 1 : 0) : '';
   }
 
+  /** Persistent tutorial instruction under the scoreboard ('' hides it). */
+  hint(text: string) {
+    const el = $('hint');
+    el.textContent = text;
+    el.classList.toggle('hidden', !text);
+  }
+
   toast(text: string, seconds = 2.5) {
     const el = $('toast');
     el.textContent = text;
@@ -217,6 +224,7 @@ export class Hud {
       c.beginPath(); c.moveTo(x * s, -ARENA.ringR * s); c.lineTo(x * s, ARENA.ringR * s); c.stroke();
     }
     for (const d of drones) {
+      if (d.benched) continue;
       c.globalAlpha = d.fallen ? 0.35 : 1;
       c.fillStyle = d.faction.css;
       const r = d.role === 'striker' ? 5 : 3.5;

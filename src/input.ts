@@ -31,6 +31,8 @@ export class Input {
 
   constructor(canvas: HTMLCanvasElement) {
     addEventListener('keydown', (e) => {
+      // typing in the nickname / feedback boxes must not drive the drone or be swallowed
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (['Tab', 'Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
       if (!this.keys.has(e.code)) this.pressed.add(e.code);
       this.keys.add(e.code);

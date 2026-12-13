@@ -1,3 +1,7 @@
 node_modules
 dist
 .DS_Store
+tools/node_modules
+tools/out
+*adminsdk*.json
+service-account*.json
