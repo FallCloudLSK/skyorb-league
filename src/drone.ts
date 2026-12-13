@@ -73,6 +73,10 @@ export class Drone {
   controlled = false;
   /** Left out of this match (practice / tutorial): hidden, never respawns. */
   benched = false;
+  /** last enemy that knocked this drone, and when (game time), to spot 烏龍球 goals */
+  knockedBy: Drone | null = null;
+  knockedT = -9;
+  knockedX = 0; // x direction of that knock (+1 = shoved toward +x)
   ai = emptyControl();
 
   constructor(
