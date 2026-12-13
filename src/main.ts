@@ -1,6 +1,6 @@
 import { unlockAudio } from './audio';
 import { ControlMode, DIFFICULTY, Difficulty, FACTION_IDS, FACTIONS, FactionId, HALF_CHOICES } from './config';
-import { Game, MatchSetup } from './game';
+import { Game, MatchFormat, MatchSetup } from './game';
 import { loadSave, writeSave } from './save';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -52,6 +52,11 @@ const diff = $<HTMLSelectElement>('difficulty');
 for (const [k, v] of Object.entries(DIFFICULTY)) diff.add(new Option(v.label, k, false, k === st.difficulty));
 const half = $<HTMLSelectElement>('half-len');
 for (const h of HALF_CHOICES) half.add(new Option(`${h} 秒`, String(h), false, h === st.half));
+const format = $<HTMLSelectElement>('format');
+format.value = st.format;
+const syncFormat = () => $('half-wrap').classList.toggle('hidden', format.value !== 'time');
+format.addEventListener('change', syncFormat);
+syncFormat();
 const mode = $<HTMLSelectElement>('mode');
 mode.value = st.mode;
 const assist = $<HTMLInputElement>('assist'), tracking = $<HTMLInputElement>('tracking'), gyro = $<HTMLInputElement>('gyro');
@@ -72,8 +77,9 @@ function startMatch(setup?: MatchSetup) {
       tracking: tracking.checked,
       gyro: gyro.checked,
       half: Number(half.value),
+      format: format.value as MatchFormat,
     };
-    save.settings = { difficulty: setup.difficulty, half: setup.half, mode: setup.mode, assist: setup.assist, tracking: setup.tracking, gyro: setup.gyro };
+    save.settings = { difficulty: setup.difficulty, half: setup.half, mode: setup.mode, assist: setup.assist, tracking: setup.tracking, gyro: setup.gyro, format: setup.format };
   }
   lastSetup = setup;
   save.lastFaction = setup.player;

@@ -48,7 +48,6 @@ export class Drone {
   braced = false; // guarding right in front of our own ring
   shooting = false; // striker dashing at the enemy ring: super armour
   ult = 0; // ultimate energy 0..100
-  ultUses = 2; // per half
   ultTime = 0; // active ultimate timer
   dashStock = 1; // dashes ready (赤柴 holds 2)
   sideStock = 1; // sidesteps ready (翠鳥 holds 2)

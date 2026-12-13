@@ -26,8 +26,7 @@ export class Input {
   private touchDash = false;
   private camAccum = 0;
   private lastCamInput = -99;
-  private touchUp = 0;
-  private touchDown = 0;
+  private touchAlt = 0; // altitude slider -1..1
   isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -91,15 +90,26 @@ export class Input {
     joyEl.addEventListener('pointerup', joyEnd);
     joyEl.addEventListener('pointercancel', joyEnd);
 
-    const hold = (id: string, set: (v: number) => void) => {
-      const el = document.getElementById(id)!;
-      el.addEventListener('pointerdown', (e) => { e.preventDefault(); capture(el, e); set(1); el.classList.add('on'); });
-      const off = () => { set(0); el.classList.remove('on'); };
-      el.addEventListener('pointerup', off);
-      el.addEventListener('pointercancel', off);
+    // altitude slider: finger position above/below the middle sets climb/descent; springs back on release
+    const alt = document.getElementById('alt')!;
+    const altKnob = document.getElementById('alt-knob')!;
+    let altId = -1;
+    const setAlt = (e: PointerEvent) => {
+      const r = alt.getBoundingClientRect();
+      let v = ((r.top + r.height / 2) - e.clientY) / (r.height / 2 - 14);
+      v = Math.max(-1, Math.min(1, v));
+      if (Math.abs(v) < 0.12) v = 0; // small dead zone around the middle
+      this.touchAlt = v;
+      altKnob.style.transform = `translateY(${-v * (r.height / 2 - 22)}px)`;
     };
-    hold('btn-up', (v) => (this.touchUp = v));
-    hold('btn-down', (v) => (this.touchDown = v));
+    alt.addEventListener('pointerdown', (e) => { e.preventDefault(); altId = e.pointerId; capture(alt, e); alt.classList.add('on'); setAlt(e); });
+    alt.addEventListener('pointermove', (e) => { if (e.pointerId === altId) setAlt(e); });
+    const altEnd = (e: PointerEvent) => {
+      if (e.pointerId !== altId) return;
+      altId = -1; this.touchAlt = 0; altKnob.style.transform = ''; alt.classList.remove('on');
+    };
+    alt.addEventListener('pointerup', altEnd);
+    alt.addEventListener('pointercancel', altEnd);
     const tap = (id: string, code: string) => {
       document.getElementById(id)!.addEventListener('pointerdown', (e) => { e.preventDefault(); this.pressed.add(code); });
     };
@@ -124,7 +134,7 @@ export class Input {
     if (this.joy.id !== -1) { mx += this.joy.x; mz -= this.joy.y; }
     const l = Math.hypot(mx, mz);
     if (l > 1) { mx /= l; mz /= l; }
-    const up = THREE_clamp(k('Space') + k('ArrowUp') + this.touchUp - k('ShiftLeft') - k('ShiftRight') - k('KeyC') - k('ArrowDown') - this.touchDown);
+    const up = THREE_clamp(k('Space') + k('ArrowUp') + this.touchAlt - k('ShiftLeft') - k('ShiftRight') - k('KeyC') - k('ArrowDown'));
     const keyCam = (k('ArrowLeft') - k('ArrowRight')) * 2.2 * dt;
     if (keyCam) this.lastCamInput = performance.now();
     const camDelta = this.camAccum + keyCam;

@@ -1,7 +1,8 @@
 import type { ControlMode, Difficulty, FactionId } from './config';
+import type { MatchFormat } from './game';
 
 export interface Settings {
-  difficulty: Difficulty; half: number; mode: ControlMode; assist: boolean; tracking: boolean; gyro: boolean;
+  difficulty: Difficulty; half: number; mode: ControlMode; assist: boolean; tracking: boolean; gyro: boolean; format: MatchFormat;
 }
 
 /**
@@ -21,7 +22,7 @@ export interface SaveData {
 const KEY = 'skyorb-save-v1';
 const fresh = (): SaveData => ({
   version: 1, lastFaction: 'cat', wins: 0, losses: 0, draws: 0, goals: 0,
-  settings: { difficulty: 'normal', half: 120, mode: 'team', assist: true, tracking: true, gyro: false },
+  settings: { difficulty: 'normal', half: 120, mode: 'team', assist: true, tracking: true, gyro: false, format: 'time' },
 });
 
 export function loadSave(): SaveData {

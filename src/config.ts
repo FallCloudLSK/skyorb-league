@@ -33,13 +33,13 @@ export const FACTIONS: Record<FactionId, Faction> = {
   },
   bird: {
     id: 'bird', name: '翠鳥族', short: '翠鳥', color: 0x19c37d, css: '#19c37d', fur: 0x2aa9c9,
-    stats: { speed: 8, accel: 7, agility: 6, stability: 5, push: 4, energy: 5 },
-    skillName: '羽刃擾流', skillDesc: '前方扇形羽刃：命中的敵機 2.5 秒內無法蓄力、衝刺變弱', repairTime: 5,
+    stats: { speed: 8, accel: 7, agility: 6, stability: 6, push: 4, energy: 5 },
+    skillName: '羽刃擾流', skillDesc: '前方扇形羽刃：命中的敵機 2.5 秒內無法蓄力、衝刺變弱', repairTime: 4,
     passive: '迴旋側閃', passiveDesc: '側閃可連用 2 次，且會保留往前的速度；蓄力射門是「穿針」：更快、導向更強、幾乎不會被撞歪，但撞不穿守門員支撐',
   },
   shiba: {
     id: 'shiba', name: '赤柴族', short: '赤柴', color: 0xe8413a, css: '#e8413a', fur: 0xd9783d,
-    stats: { speed: 7, accel: 6, agility: 8, stability: 4, push: 5, energy: 5 },
+    stats: { speed: 7, accel: 6, agility: 8, stability: 5, push: 5, energy: 5 },
     skillName: '汪汪咆哮', skillDesc: '震懾附近敵機：打斷蓄力，並讓守門員 1.3 秒內失去禁區支撐', repairTime: 4,
     passive: '二段衝刺', passiveDesc: '衝刺可連用 2 次（每次較短），可以衝刺接衝刺改變路線',
   },

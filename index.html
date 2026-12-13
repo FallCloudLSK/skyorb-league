@@ -32,6 +32,7 @@
     </div>
     <div id="banner" class="hidden"><div id="banner-text"></div><div id="banner-sub"></div></div>
     <div id="toast" class="hidden"></div>
+    <div id="bigcount"></div>
     <div id="crease-a" class="crease"><i></i><span></span></div>
     <div id="crease-b" class="crease"><i></i><span></span></div>
     <div id="mk-own" class="marker"><span class="arr">➤</span><b>★ 我方射手</b></div>
@@ -45,11 +46,10 @@
         <button id="btn-guard" class="pill team-only">護衛 <kbd>Tab</kbd></button>
       </div>
       <div id="pad">
-        <button id="btn-up" class="act alt touch-ui">▲</button>
+        <div id="alt" class="touch-ui" aria-label="升降推桿"><span class="up">▲</span><span class="dn">▼</span><div id="alt-knob"></div></div>
         <div class="ring" id="ring-skill"><button id="btn-skill" class="act"><span class="lbl" id="skill-name"></span><i class="cd"></i><span class="sec"></span><kbd>Q</kbd></button></div>
-        <div class="ring energy" id="ring-ult"><button id="btn-ult" class="act"><span class="lbl" id="ult-name">大絕</span><i class="cd"></i><em class="count" id="ult-count">2</em><svg class="lock" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zm2 0h6V7a3 3 0 0 0-6 0z" fill="currentColor"/></svg><kbd>R</kbd></button></div>
-        <button id="btn-down" class="act alt touch-ui">▼</button>
-        <div class="ring wide" id="ring-dash"><button id="btn-dash" class="act"><i class="charge"></i><span class="lbl" id="dash-label">衝刺</span><i class="cd"></i><em class="pip" id="side-pip">側閃</em><em class="stock" id="dash-stock"></em><kbd>F</kbd></button></div>
+        <div class="ring energy" id="ring-ult"><button id="btn-ult" class="act"><span class="lbl" id="ult-name">大絕</span><i class="cd"></i><kbd>R</kbd></button></div>
+        <div class="ring wide" id="ring-dash"><button id="btn-dash" class="act"><i class="charge"></i><span class="lbl"><span id="dash-label">衝刺</span><span id="dash-stock"></span></span><i class="cd"></i><em class="pip hold-pip">長按蓄力</em><em class="pip" id="side-pip">側閃</em><kbd>F</kbd></button></div>
       </div>
     </div>
   </div>
@@ -58,14 +58,20 @@
   <div id="menu" class="overlay">
     <div class="panel">
       <h1>飛球聯盟<small>SkyOrb League</small></h1>
-      <p class="tag">原型版 v0.5 · 3 對 3 無人機足球</p>
+      <p class="tag">原型版 v0.6 · 3 對 3 無人機足球</p>
       <h2>選擇你的族群</h2>
       <div id="factions" class="factions"></div>
       <h2>對手族群</h2>
       <div id="enemies" class="factions small"></div>
       <div class="row">
         <label>難度 <select id="difficulty"></select></label>
-        <label>每半場 <select id="half-len"></select></label>
+        <label>賽制
+          <select id="format">
+            <option value="time">時間制</option>
+            <option value="score">分數制（11 分）</option>
+          </select>
+        </label>
+        <label id="half-wrap">每半場 <select id="half-len"></select></label>
         <label>控制模式
           <select id="mode">
             <option value="team">切換全隊</option>
@@ -94,9 +100,10 @@
           <li><b>禁區</b>：球門前的透明筒狀區域。護衛在禁區內有支撐（很難撞開），但每次最多停留 5 秒（金鼠 7 秒），超時會被力場推出，回充到 2 秒才能再進。球門上方的小條顯示剩餘時間，趁守門員超時就是進攻好時機。</li>
           <li><b>尾流</b>：緊跟在高速飛行的隊友正後方會小幅加速，可以讓護衛開路、射手跟進。</li>
           <li><b>戰術</b>：平衡（一守一攻）、全力進攻（一人撞守門員、一人掩護射手）、輪換死守（兩名護衛輪流守禁區）、前場夾擊（兩名護衛一起追殺敵方射手，球門空著）。敵方會依比分和時間改變戰術，顯示在比分下方。</li>
-          <li><b>手機</b>：左下搖桿移動、右側 ▲▼ 升降、衝刺與技能按鈕、「射手」「護衛」切換，拖曳畫面空白處轉視角，可開啟陀螺儀。請橫向持機。</li>
+          <li><b>手機</b>：左下搖桿移動、右側推桿按住上下拖曳控制升降、衝刺與技能按鈕、「射手」「護衛」切換，拖曳畫面空白處轉視角，可開啟陀螺儀。請橫向持機。</li>
           <li><b>射門輔助</b>：射手朝對方球門飛時，自動對準球門高度與中心線；在球門前衝刺會直接朝球門中心「射門衝刺」，衝刺中不容易被撞歪。護衛衝刺時會自動追向鎖定的敵機。</li>
-          <li><b>大絕</b>：外框能量繞滿一圈即可施放，每半場最多 2 次。</li>
+          <li><b>大絕</b>：按鈕上寫著自己族群的大絕名稱。開場能量為 0，隨時間、撞擊慢慢累積，外框繞滿一圈即可施放，不限次數；被進球的一方會補一點能量。</li>
+          <li><b>賽制</b>：時間制為上下半場（90 或 120 秒）。分數制為 11 分制：任一隊先拿 6 分時交換半場（全隊修復），先到 11 分且領先 2 分獲勝（10:10 起 Deuce）；比賽滿 3 分鐘仍未分勝負，改成「目前最高分 + 2」先到者獲勝並取消 Deuce；滿 4 分 30 秒時高分者獲勝，同分則下一球決勝。每個階段最後 10 秒有大字倒數。</li>
           <li><b>追蹤視角</b>：射手的鏡頭自動對準敵方球門，護衛自動對準敵方射手，搖桿往前就是朝目標飛。拖曳畫面可暫時偏移，放開後回正。</li>
           <li><b>只控制射手</b>：你只操控射手，護衛由 AI 負責；射手跌落時鏡頭停在復活點等待。</li>
         </ul>

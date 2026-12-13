@@ -41,8 +41,9 @@ export class Hud {
     $('name-a').style.color = a[0].faction.css;
     $('name-b').textContent = b[0].faction.name;
     $('name-b').style.color = b[0].faction.css;
-    $('ult-name').textContent = '大絕';
-    $('btn-ult').title = ULT_NAME[a[0].faction.id];
+    $('ult-name').textContent = ULT_NAME[a[0].faction.id];
+    $('btn-ult').title = '大絕';
+    $('bigcount').innerHTML = '';
     $('actions').style.setProperty('--c', a[0].faction.css);
     $('mk-own').style.setProperty('--c', a[0].faction.css);
     $('mk-foe').style.setProperty('--c', b[0].faction.css);
@@ -52,16 +53,16 @@ export class Hud {
   }
 
   update(dt: number, p: {
-    score: number[]; clock: number; half: number; golden: boolean; controlled: Drone; tactic: Tactic; foeTactic: Tactic;
-    drones: Drone[]; tracking: boolean; chargeHint: number;
+    score: number[]; clock: number; phase: string; controlled: Drone; tactic: Tactic; foeTactic: Tactic;
+    drones: Drone[]; tracking: boolean; chargeHint: number; sideReady: boolean; holding: boolean;
   }) {
     $('foe-tactic').textContent = `· 敵 ${TACTIC_LABEL[p.foeTactic]}`;
     if (this.toastTimer > 0) { this.toastTimer -= dt; if (this.toastTimer <= 0) $('toast').classList.add('hidden'); }
     $('btn-track').classList.toggle('on', p.tracking);
     $('score').textContent = `${p.score[0]} : ${p.score[1]}`;
     const t = Math.max(0, Math.ceil(p.clock));
-    $('clock').textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
-    $('half').textContent = p.golden ? '黃金進球' : p.half === 1 ? '上半場' : '下半場';
+    $('clock').textContent = p.clock < 0 ? '' : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+    $('half').textContent = p.phase;
     $('tactic-label').textContent = TACTIC_LABEL[p.tactic];
 
     for (const [d, c] of this.cards) {
@@ -74,14 +75,17 @@ export class Hud {
     $('me-name').textContent = me.name;
     setStability($('me-bal'), me);
     // wedge only while no dash is left; a stock badge when the faction holds two
+    const charging = p.holding && !me.fallen;
     this.cooldown('btn-dash', me.canDash ? 0 : me.dashCd, me.dashCooldown + (me.powerLevel > 0 ? me.powerLevel : 0), me.fallen);
-    $('dash-stock').textContent = me.maxDash > 1 ? `×${me.dashStock}` : '';
+    $('dash-stock').textContent = me.maxDash > 1 && !charging && !p.sideReady ? ` ×${me.dashStock}` : '';
     $('btn-dash').classList.toggle('jammed', me.jammed > 0 || me.chargeBlock > 0);
     const dash = $('btn-dash');
     dash.style.setProperty('--ch', `${p.chargeHint * 100}%`);
-    dash.classList.toggle('charging', p.chargeHint > 0);
+    // the button tells you what a release will do: 蓄力 while held, 側閃 with the stick sideways
+    dash.classList.toggle('charging', charging);
     dash.classList.toggle('full', p.chargeHint >= 1);
-    $('dash-label').textContent = p.chargeHint > 0 ? '蓄力' : '衝刺';
+    dash.classList.toggle('side-ready', p.sideReady && !charging);
+    $('dash-label').textContent = charging ? '蓄力' : p.sideReady ? '側閃' : '衝刺';
     $('side-pip').classList.toggle('off', !me.canSide || me.fallen);
     $('side-pip').textContent = me.maxSide > 1 ? `側閃×${me.sideStock}` : '側閃';
     this.cooldown('btn-skill', me.skillCd, me.skillCooldown, me.fallen);
@@ -89,12 +93,9 @@ export class Hud {
     // ultimate: energy ring fills clockwise, small number = uses left, padlock at 0
     const ring = $('ring-ult');
     ring.style.setProperty('--e', `${me.ult * 3.6}deg`);
-    const locked = me.ultUses <= 0;
-    ring.classList.toggle('full', me.ult >= 100 && !locked);
-    ring.classList.toggle('locked', locked);
+    ring.classList.toggle('full', me.ult >= 100);
     $('btn-ult').classList.toggle('active', me.ultTime > 0);
     $('btn-ult').classList.toggle('disabled', me.fallen);
-    $('ult-count').textContent = String(me.ultUses);
 
     if (this.bannerTimer > 0) {
       this.bannerTimer -= dt;
@@ -120,6 +121,30 @@ export class Hud {
     el.classList.remove('hidden');
     el.style.animation = 'none'; void el.offsetWidth; el.style.animation = '';
     this.toastTimer = seconds;
+  }
+
+  /** 10..1 in huge type: drops in from large, settles, and throws sparks; bigger from 5 down. */
+  bigCount(n: number) {
+    const box = $('bigcount');
+    box.innerHTML = '';
+    const hot = n <= 5;
+    const num = document.createElement('b');
+    num.textContent = String(n);
+    num.className = hot ? 'hot' : '';
+    num.style.setProperty('--k', String(hot ? 1 + (5 - n) * 0.12 : 1));
+    box.appendChild(num);
+    const sparks = hot ? 18 + (5 - n) * 6 : 12;
+    for (let i = 0; i < sparks; i++) {
+      const sp = document.createElement('i');
+      const a = (i / sparks) * Math.PI * 2 + Math.random() * 0.4;
+      const r = (hot ? 110 + (5 - n) * 30 : 80) * (0.6 + Math.random() * 0.6);
+      sp.style.setProperty('--dx', `${Math.cos(a) * r}px`);
+      sp.style.setProperty('--dy', `${Math.sin(a) * r}px`);
+      sp.style.animationDelay = `${0.16 + Math.random() * 0.05}s`;
+      box.appendChild(sp);
+    }
+    box.classList.toggle('hot', hot);
+    box.style.setProperty('--shake', `${hot ? (6 - n) * 2 : 0}px`);
   }
 
   /** Crease-time bar floating above each goal ring: how long its keeper can stay braced. */

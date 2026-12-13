@@ -288,7 +288,7 @@ export function thinkGuard(d: Drone, v: TeamView, aim: number, dt: number) {
 }
 
 function wantUlt(d: Drone, v: TeamView): boolean {
-  if (d.ult < 100 || d.ultUses <= 0) return false;
+  if (d.ult < 100) return false;
   const near = v.foes.filter((f) => !f.fallen && f.pos.distanceTo(d.pos) < 9).length;
   switch (d.faction.id) {
     case 'cat': return d.balance > 55;

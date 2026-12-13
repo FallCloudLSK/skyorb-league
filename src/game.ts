@@ -12,7 +12,11 @@ import { Input } from './input';
 export interface MatchSetup {
   player: FactionId; enemy: FactionId; difficulty: Difficulty; assist: boolean;
   mode: ControlMode; tracking: boolean; gyro: boolean; half: number;
+  format: MatchFormat;
 }
+/** time = two timed halves; score = first to 11 (switch at 6, deuce), with 3:00 / 4:30 cut-offs */
+export type MatchFormat = 'time' | 'score';
+const SCORE_WIN = 11, SCORE_SWITCH = 6, SCORE_T1 = 180, SCORE_T2 = 270;
 type State = 'idle' | 'countdown' | 'play' | 'goal' | 'halftime' | 'end' | 'paused';
 
 interface Fx { mesh: THREE.Mesh; life: number; max: number; grow: number; }
@@ -45,6 +49,13 @@ export class Game {
   readonly gyro = new Gyro();
   private lastGuard = 1;
   private golden = false;
+  // score format
+  private elapsed = 0;
+  private switched = false;
+  private phase: 'normal' | 'target' | 'sudden' = 'normal';
+  private target = SCORE_WIN;
+  private lastBig = -1;
+  private shake = 0;
   private score = [0, 0];
   private controlled!: Drone;
   private camYaw = Math.PI / 2;
@@ -53,6 +64,7 @@ export class Game {
   private foeTactic: Tactic = 'balanced';
   private foeTacticT = 12;
   private holdT = 0;
+  private sideReady = false;
   private dashCancelled = false;
   private creaseMeshes: THREE.Mesh[] = [];
   /** Per-match stats for automated balance runs (window.__skyorb). */
@@ -213,6 +225,7 @@ export class Game {
     this.score = [0, 0];
     this.half = 1;
     this.golden = false;
+    this.elapsed = 0; this.switched = false; this.phase = 'normal'; this.target = SCORE_WIN; this.lastBig = -1; this.shake = 0;
     this.halfLen = HALF_OVERRIDE || setup.half;
     this.clock = this.halfLen;
     this.tactic = 'balanced';
@@ -226,7 +239,7 @@ export class Game {
     this.lastGuard = 1;
     if (setup.gyro) this.gyro.enable(); else this.gyro.disable();
     document.body.classList.toggle('striker-mode', setup.mode === 'striker');
-    for (const d of this.drones) { d.ult = 0; d.ultUses = 2; }
+    for (const d of this.drones) d.ult = 0;
     this.setControlled(this.teams[0][0]);
     this.kickoff(true);
     this.hud.show(true);
@@ -355,7 +368,7 @@ export class Game {
         if (d.power > 0 && d.role === 'striker') this.guidePowerShot(d, dt);
         if (!d.fallen && ctl.skill && this.state === 'play') this.useSkill(d, ctl);
         if (!d.fallen && ctl.ult && this.state === 'play') this.useUlt(d);
-        if (!d.fallen && this.state === 'play') d.ult = Math.min(100, d.ult + dt * 2.2);
+        if (!d.fallen && this.state === 'play') d.ult = Math.min(100, d.ult + dt * 0.8);
         // striker dashing at the enemy ring gets super armour (射門衝刺)
         const gx = d.team === 0 ? ARENA.goalX : -ARENA.goalX;
         const toRing = (gx - d.pos.x) * (d.team === 0 ? 1 : -1);
@@ -371,15 +384,16 @@ export class Game {
       }
       if (this.state === 'play') this.checkGoals();
       if (this.state === 'play') {
-        this.clock -= dt;
-        if (this.clock <= 0) this.endPeriod();
+        if (this.setup.format === 'score') this.tickScoreFormat(dt);
+        else {
+          this.clock -= dt;
+          if (this.clock <= 0) this.endPeriod();
+        }
       }
+      if (this.state === 'play') this.bigCountdown();
     }
 
-    if (this.state === 'goal' && this.stateTime > 2.6) {
-      if (this.golden) this.finish();
-      else this.kickoff(false);
-    }
+    if (this.state === 'goal' && this.stateTime > 2.6) this.afterGoal();
     if (this.state === 'halftime' && this.stateTime > 3) this.kickoff(true);
 
     if (this.switchDelay >= 0) {
@@ -399,7 +413,8 @@ export class Game {
     for (const g of this.goalMeshes) g.rotation.x += dt * 0.6;
     this.updateCamera(dt, inp.camDelta, inp.camInputRecent, inp);
     this.hud.update(dt, {
-      score: this.score, clock: this.clock, half: this.half, golden: this.golden,
+      score: this.score, clock: this.remaining(), phase: this.phaseLabel(),
+      sideReady: this.sideReady, holding: this.holdT > DASH_TAP,
       controlled: this.controlled, tactic: this.tactic, foeTactic: this.foeTactic, drones: this.drones, tracking: this.tracking,
       chargeHint: this.controlled.charging ? this.controlled.charge : 0,
     });
@@ -430,9 +445,11 @@ export class Game {
     c.skill = inp.skill;
     c.ult = inp.ult;
     c.hold = held && holdT > DASH_TAP;
+    const sideways = Math.abs(inp.mx) > 0.5 && Math.abs(inp.mx) > Math.abs(inp.mz) * 1.2;
+    this.sideReady = sideways && d.canSide && !(held && holdT > DASH_TAP);
     if (released) {
       if (d.charging && d.charge > 0.15) { c.dash = true; c.dashPower = d.charge; }
-      else if (Math.abs(inp.mx) > 0.5 && Math.abs(inp.mx) > Math.abs(inp.mz) * 1.2 && d.canSide) c.side = true;
+      else if (sideways && d.canSide) c.side = true;
       else c.dash = true;
     }
     const s = d.team === 0 ? 1 : -1;
@@ -559,7 +576,7 @@ export class Game {
 
   private pickTactic(lead: number): Tactic {
     if (this.setup.difficulty === 'easy') return 'balanced';
-    const late = this.golden || (this.half === 2 && this.clock < 45);
+    const late = this.setup.format === 'score' ? this.phase !== 'normal' || this.elapsed > 140 : this.golden || (this.half === 2 && this.clock < 45);
     const w: Record<Tactic, number> = { balanced: 3, attack: 1, press: 0.7, defend: 0.8 };
     if (lead >= 2 || (lead >= 1 && late)) { w.defend = 3; w.attack = 0.3; w.press = 0.3; }
     if (lead <= -1 && late) { w.attack = 3; w.press = 2.5; w.defend = 0; }
@@ -569,9 +586,8 @@ export class Game {
   }
 
   private useUlt(d: Drone) {
-    if (d.ult < 100 || d.ultUses <= 0) return;
+    if (d.ult < 100) return;
     d.ult = 0;
-    d.ultUses--;
     this.stats.ult[d.team]++;
     const col = d.faction.color;
     if (d.team === 0) sfx.goal();
@@ -644,7 +660,7 @@ export class Game {
       if (f.fallen || f === hit) continue;
       const n = f.pos.clone().sub(src.pos);
       const dist = n.length();
-      if (dist < 4.5 && dist > 0.01) { f.vel.addScaledVector(n.normalize(), 9); f.addImbalance(14); }
+      if (dist < 4.5 && dist > 0.01) { f.vel.addScaledVector(n.normalize(), 8); f.addImbalance(10); }
     }
     this.spawnFx(src.pos, src.faction.color, 4.5, 0.35);
   }
@@ -681,7 +697,7 @@ export class Game {
         const keeper = keeperOf(this.teams[1 - team], gx);
         const defT = team === 0 ? this.foeTactic : this.demoTactic;
         this.stats.goals.push({ team, how: how + (keeper ? (keeper.braced ? '+keeper' : keeper.creaseLock ? '+locked' : '+guard') : '+open') + '/' + defT + '/down' + this.teams[1 - team].filter((x) => x.fallen && x.role === 'guard').length, t: Math.round(this.t) });
-        for (const m of this.teams[team]) m.ult = Math.min(100, m.ult + 25);
+        for (const m of this.teams[1 - team]) m.ult = Math.min(100, m.ult + 12); // the side that conceded gets a little back
         this.setState('goal');
         sfx.goal();
         this.spawnFx(new THREE.Vector3(gx, ARENA.goalY, 0), d.faction.color, 6, 0.8);
@@ -692,6 +708,77 @@ export class Game {
     }
   }
 
+  /** Seconds left in the current timed stage (-1 = none). */
+  private remaining(): number {
+    if (this.setup.format === 'time') return this.clock;
+    if (this.phase === 'normal') return SCORE_T1 - this.elapsed;
+    if (this.phase === 'target') return SCORE_T2 - this.elapsed;
+    return -1;
+  }
+
+  private phaseLabel(): string {
+    if (this.setup.format === 'time') return this.golden ? '黃金進球' : this.half === 1 ? '上半場' : '下半場';
+    if (this.phase === 'normal') return `${this.half === 1 ? '上' : '下'}半場 · ${SCORE_WIN} 分制`;
+    if (this.phase === 'target') return `先到 ${this.target} 分`;
+    return '決勝球';
+  }
+
+  /** Last 10 seconds of every timed stage: big numbers, sparks, and from 5 a growing screen shake. */
+  private bigCountdown() {
+    const rem = this.remaining();
+    if (rem < 0 || rem > 10) { this.lastBig = -1; return; }
+    const n = Math.ceil(rem);
+    if (n === this.lastBig || n < 1) return;
+    this.lastBig = n;
+    this.hud.bigCount(n);
+    sfx.beep();
+    if (n <= 5) this.shake = Math.max(this.shake, 0.12 + (5 - n) * 0.1);
+  }
+
+  private tickScoreFormat(dt: number) {
+    this.elapsed += dt;
+    if (this.phase === 'normal' && this.elapsed >= SCORE_T1) {
+      // 3:00: the leader's score + 2 becomes the target, deuce no longer applies
+      this.phase = 'target';
+      this.target = Math.max(this.score[0], this.score[1]) + 2;
+      sfx.whistle();
+      this.hud.banner('3 分鐘到！', `先到 ${this.target} 分獲勝（取消 Deuce）`, 2.2);
+    } else if (this.phase === 'target' && this.elapsed >= SCORE_T2) {
+      sfx.whistle();
+      if (this.score[0] !== this.score[1]) { this.hud.banner('時間到！', '', 1.5); this.finish(); return; }
+      this.phase = 'sudden';
+      this.hud.banner('同分！', '再得 1 分者獲勝', 2.2);
+    }
+  }
+
+  private scoreWinner(): number | null {
+    for (const t of [0, 1]) {
+      const me = this.score[t], them = this.score[1 - t];
+      if (this.phase === 'sudden' && me > them) return t;
+      if (this.phase === 'target' && me >= this.target) return t;
+      if (this.phase === 'normal' && me >= SCORE_WIN && me - them >= 2) return t;
+    }
+    return null;
+  }
+
+  private afterGoal() {
+    if (this.setup.format === 'time') {
+      if (this.golden) this.finish(); else this.kickoff(false);
+      return;
+    }
+    if (this.scoreWinner() !== null) { this.finish(); return; }
+    if (!this.switched && Math.max(this.score[0], this.score[1]) >= SCORE_SWITCH) {
+      this.switched = true;
+      this.half = 2;
+      this.setState('halftime');
+      this.hud.banner('交換半場', `先到 ${SCORE_SWITCH} 分，全隊無人機完全修復`, 3);
+      for (const d of this.drones) d.resetFull();
+      return;
+    }
+    if (this.phase === 'normal' && this.score[0] >= SCORE_WIN - 1 && this.score[1] >= SCORE_WIN - 1) this.hud.toast('Deuce！領先 2 分才獲勝', 2.5);
+    this.kickoff(false);
+  }
+
   private endPeriod() {
     sfx.whistle();
     if (this.golden) { this.finish(); return; }
@@ -700,7 +787,7 @@ export class Game {
       this.clock = this.halfLen;
       this.setState('halftime');
       this.hud.banner('上半場結束', '全隊無人機完全修復', 3);
-      for (const d of this.drones) { d.resetFull(); d.ultUses = 2; }
+      for (const d of this.drones) d.resetFull();
       return;
     }
     if (this.score[0] === this.score[1]) {
@@ -769,8 +856,8 @@ export class Game {
           }
           b.addImbalance(toB);
           a.addImbalance(toA);
-          a.ult = Math.min(100, a.ult + toB * 0.45 + toA * 0.15);
-          b.ult = Math.min(100, b.ult + toA * 0.45 + toB * 0.15);
+          a.ult = Math.min(100, a.ult + toB * 0.17 + toA * 0.06);
+          b.ult = Math.min(100, b.ult + toA * 0.17 + toB * 0.06);
           if (a.controlled || b.controlled || rv > 8) sfx.hit(rv);
           if (rv > 7) this.spawnFx(a.pos.clone().addScaledVector(n, DRONE_R), 0xffffff, 1.4, 0.25);
         }
@@ -922,5 +1009,11 @@ export class Game {
     this.camPos.lerp(want, 1 - Math.exp(-dt * 7));
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(d.pos.x + f.x * 3, d.pos.y + 0.6, d.pos.z + f.z * 3);
+    if (this.shake > 0.005) {
+      this.camera.position.x += (Math.random() - 0.5) * this.shake;
+      this.camera.position.y += (Math.random() - 0.5) * this.shake;
+      this.camera.rotation.z += (Math.random() - 0.5) * this.shake * 0.08;
+      this.shake *= Math.exp(-dt * 3);
+    }
   }
 }
