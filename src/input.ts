@@ -27,6 +27,7 @@ export class Input {
   private camAccum = 0;
   private lastCamInput = -99;
   private touchAlt = 0; // altitude slider -1..1
+  private altCharge = false; // finger pulled right off the altitude slider: charging
   isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -71,28 +72,53 @@ export class Input {
   }
 
   private bindTouchUI() {
+    // Floating joystick: the whole lower-left of the screen is the stick's touch area, so a left thumb that
+    // lands a little off the drawn stick still steers instead of turning the camera. A touch near the drawn
+    // stick uses it where it is; a touch further away moves the stick under the thumb until it lifts.
+    const zone = document.getElementById('joy-zone')!;
     const joyEl = document.getElementById('joy')!;
     const knob = document.getElementById('joy-knob')!;
+    let cx = 0, cy = 0, rad = 60;
     const setJoy = (e: PointerEvent) => {
-      const r = joyEl.getBoundingClientRect();
-      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-      let x = (e.clientX - cx) / (r.width / 2), y = (e.clientY - cy) / (r.height / 2);
+      let x = (e.clientX - cx) / rad, y = (e.clientY - cy) / rad;
       const l = Math.hypot(x, y);
       if (l > 1) { x /= l; y /= l; }
       this.joy.x = x; this.joy.y = y;
-      knob.style.transform = `translate(${x * 40}px, ${y * 40}px)`;
+      knob.style.transform = `translate(${x * rad * 0.62}px, ${y * rad * 0.62}px)`;
     };
-    joyEl.addEventListener('pointerdown', (e) => { this.joy.id = e.pointerId; joyEl.setPointerCapture(e.pointerId); setJoy(e); });
-    joyEl.addEventListener('pointermove', (e) => { if (e.pointerId === this.joy.id) setJoy(e); });
+    zone.addEventListener('pointerdown', (e) => {
+      if (this.joy.id !== -1) return;
+      e.preventDefault();
+      joyEl.style.transform = '';
+      const r = joyEl.getBoundingClientRect();
+      rad = r.width / 2;
+      cx = r.left + rad; cy = r.top + rad;
+      if (Math.hypot(e.clientX - cx, e.clientY - cy) > rad * 1.5) {
+        // float: keep the stick fully on screen
+        const nx = Math.max(rad + 4, Math.min(innerWidth - rad - 4, e.clientX));
+        const ny = Math.max(rad + 4, Math.min(innerHeight - rad - 4, e.clientY));
+        joyEl.style.transform = `translate(${nx - cx}px, ${ny - cy}px)`;
+        cx = nx; cy = ny;
+      }
+      this.joy.id = e.pointerId;
+      capture(zone, e);
+      joyEl.classList.add('on');
+      setJoy(e);
+    });
+    zone.addEventListener('pointermove', (e) => { if (e.pointerId === this.joy.id) setJoy(e); });
     const joyEnd = (e: PointerEvent) => {
       if (e.pointerId !== this.joy.id) return;
       this.joy = { x: 0, y: 0, id: -1 };
       knob.style.transform = '';
+      joyEl.style.transform = '';
+      joyEl.classList.remove('on');
     };
-    joyEl.addEventListener('pointerup', joyEnd);
-    joyEl.addEventListener('pointercancel', joyEnd);
+    zone.addEventListener('pointerup', joyEnd);
+    zone.addEventListener('pointercancel', joyEnd);
 
-    // altitude slider: finger position above/below the middle sets climb/descent; springs back on release
+    // altitude slider: finger position above/below the middle sets climb/descent; springs back on release.
+    // Pulling the finger out to the right arms a charge (same as holding dash) while altitude keeps working:
+    // let go to fire it, slide back onto the slider to cancel it.
     const alt = document.getElementById('alt')!;
     const altKnob = document.getElementById('alt-knob')!;
     let altId = -1;
@@ -102,16 +128,22 @@ export class Input {
       v = Math.max(-1, Math.min(1, v));
       if (Math.abs(v) < 0.12) v = 0; // small dead zone around the middle
       this.touchAlt = v;
-      altKnob.style.transform = `translateY(${-v * (r.height / 2 - 22)}px)`;
+      const out = e.clientX - r.right; // how far the finger is past the slider's right edge
+      if (!this.altCharge && out > ALT_ARM) { this.altCharge = true; alt.classList.add('armed'); }
+      else if (this.altCharge && out < ALT_DISARM) { this.altCharge = false; alt.classList.remove('armed'); this.pressed.add('DashCancel'); }
+      const sx = Math.max(0, Math.min(ALT_ARM + 10, out + r.width / 2 - 6));
+      altKnob.style.transform = `translate(${sx}px, ${-v * (r.height / 2 - 22)}px)`;
     };
     alt.addEventListener('pointerdown', (e) => { e.preventDefault(); altId = e.pointerId; capture(alt, e); alt.classList.add('on'); setAlt(e); });
     alt.addEventListener('pointermove', (e) => { if (e.pointerId === altId) setAlt(e); });
     const altEnd = (e: PointerEvent) => {
       if (e.pointerId !== altId) return;
-      altId = -1; this.touchAlt = 0; altKnob.style.transform = ''; alt.classList.remove('on');
+      if (this.altCharge) this.pressed.add('DashUp');
+      altId = -1; this.touchAlt = 0; this.altCharge = false;
+      altKnob.style.transform = ''; alt.classList.remove('on', 'armed');
     };
     alt.addEventListener('pointerup', altEnd);
-    alt.addEventListener('pointercancel', altEnd);
+    alt.addEventListener('pointercancel', (e) => { if (e.pointerId === altId) this.altCharge = false; altEnd(e); });
     const tap = (id: string, code: string) => {
       document.getElementById(id)!.addEventListener('pointerdown', (e) => { e.preventDefault(); this.pressed.add(code); });
     };
@@ -143,7 +175,7 @@ export class Input {
     this.camAccum = 0;
     const frame: InputFrame = {
       mx, mz, up, camDelta,
-      dashHeld: !!(k('KeyF') || k('KeyJ') || this.touchDash || (this.camDrag.id !== -1 && this.camDrag.mouse && this.camDrag.moved < 6)),
+      dashHeld: !!(k('KeyF') || k('KeyJ') || this.touchDash || this.altCharge || (this.camDrag.id !== -1 && this.camDrag.mouse && this.camDrag.moved < 6)),
       dashCancel: p('DashCancel'),
       dashUp: p('DashUp'),
       skill: p('KeyQ', 'KeyK', 'TouchSkill'),
@@ -160,6 +192,9 @@ export class Input {
     return frame;
   }
 }
+
+/** px past the slider's right edge that arms a charge, and the point (closer in) that cancels it */
+const ALT_ARM = 34, ALT_DISARM = 10;
 
 function capture(el: Element, e: PointerEvent) {
   try { el.setPointerCapture(e.pointerId); } catch { /* synthetic or already-released pointer */ }

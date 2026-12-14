@@ -108,7 +108,10 @@ body:not(.touch) #pad { grid-template-columns: repeat(2, var(--a)); }
 /* ---------- touch ---------- */
 #joy { position: absolute; left: calc(var(--l) + 10px); bottom: calc(var(--b) + 10px);
   width: 130px; height: 130px; border-radius: 50%; background: rgba(255,255,255,.18); border: 2px solid rgba(255,255,255,.5);
-  touch-action: none; pointer-events: auto; }
+  touch-action: none; pointer-events: none; transition: opacity .15s; opacity: .8; }
+#joy.on { opacity: 1; }
+/* the stick's touch area: the lower-left of the screen, larger than the drawn stick (v0.7.5) */
+#joy-zone { position: absolute; left: 0; bottom: 0; width: 42vw; height: calc(100% - 96px); pointer-events: auto; touch-action: none; }
 #joy-knob { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; background: rgba(255,255,255,.75); }
 body.touch #me { padding: 3px 10px 5px; }
 body.touch #me-name { font-size: 11px; }
@@ -304,3 +307,11 @@ body.novice #btn-tactic { display: none !important; }
 .faction-info b { color: var(--c); filter: brightness(.75); margin-right: 6px; }
 .panel button.share { background: #e9f6ff; color: #1f6fb0; font-size: 15px; }
 @media (max-height: 500px) { .faction-info { font-size: 12px; padding: 5px 10px; margin: 5px 0 0; } .faction-info p { margin: 1px 0; } }
+
+/* ---------- v0.7.5: pull right off the altitude slider to charge ---------- */
+#alt .pull { position: absolute; left: 100%; top: 50%; transform: translate(4px, -50%); white-space: nowrap; display: none;
+  padding: 4px 8px; border-radius: 12px; font-size: 12px; font-weight: 800; color: #fff; background: rgba(20,24,60,.55); border: 1px dashed rgba(255,209,102,.8); pointer-events: none; z-index: 2; }
+#alt.on .pull { display: block; }
+#alt.armed { border-color: #ffd166; box-shadow: 0 0 14px #ffb020; }
+#alt.armed .pull { background: #ffb020; border-style: solid; color: #2a1a00; transform: translate(30px, -50%); }
+#alt.armed #alt-knob { background: #ffd166; border-radius: 10px; }

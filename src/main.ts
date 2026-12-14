@@ -183,7 +183,7 @@ game.onEnd = ({ score, setup }) => {
     save.tutorialDone = true;
     $('end-title').textContent = '教學完成！';
     $('end-score').textContent = '';
-    $('end-record').textContent = '你已學會移動、升降、衝刺、蓄力與射門。來場快速賽吧！';
+    $('end-record').textContent = '你已學會移動、升降、衝刺、蓄力、側閃與射門。來場快速賽吧！';
   } else if (setup.format === 'practice') {
     save.practiceBest = Math.max(save.practiceBest, a);
     $('end-title').textContent = '練習結束';
@@ -255,7 +255,15 @@ $('fb-send').addEventListener('click', () => {
 
 game.onPause = (p) => $('pause').classList.toggle('hidden', !p);
 
-$('start').addEventListener('click', () => startMatch());
+// first launch: the start button runs the 1-minute tutorial first (once per visit; quitting it unlocks normal start)
+let tutorialFirst = !save.tutorialDone && save.played === 0;
+const syncStart = () => { $('start').textContent = tutorialFirst ? '開始（先玩 1 分鐘教學）' : '開始比賽'; };
+syncStart();
+$('start').addEventListener('click', () => {
+  if (!tutorialFirst) { startMatch(); return; }
+  tutorialFirst = false; syncStart();
+  startSolo('tutorial');
+});
 
 // ---- invite: copies a short pitch + link. ?openExternalBrowser=1 makes LINE open it in the phone's own browser.
 const PLAY_URL = location.hostname.endsWith('github.io') ? `${location.origin}${location.pathname}` : 'https://fallcloudlsk.github.io/skyorb-league/';

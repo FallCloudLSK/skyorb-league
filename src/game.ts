@@ -22,17 +22,21 @@ export interface MatchSetup {
 export type MatchFormat = 'time' | 'score' | 'quick' | 'tutorial' | 'practice';
 export const QUICK_SECONDS = 120, QUICK_GOLDEN = 30;
 /** Telemetry event codes, see telemetry.ts. */
-export type GameEvent = 'goal' | 'dash' | 'power' | 'side' | 'broken' | 'skill' | 'ult' | 'fall' | 'switch' | 'tactic' | 'foeTactic' | 'pause' | 'expel' | 'clash' | 'period' | 'tut';
+export type GameEvent = 'goal' | 'dash' | 'power' | 'side' | 'broken' | 'skill' | 'ult' | 'fall' | 'switch' | 'tactic' | 'foeTactic' | 'pause' | 'expel' | 'clash' | 'period' | 'tut' | 'lowq';
 export interface Probe { x: number; y: number; z: number; mx: number; mz: number; up: number; dash: boolean; slot: number; fallen: boolean; bal: number; }
 
 const TUTORIAL = [
-  { title: '移動', text: '用搖桿（電腦 WASD）往前飛一段距離' },
+  { title: '移動', text: '左手拇指按住螢幕左下任何地方就是搖桿（電腦 WASD），往前飛一段距離' },
   { title: '升降', text: '用升降推桿（電腦 空白鍵 / Shift）上下飛' },
   { title: '衝刺', text: '點一下衝刺鍵（電腦 F 或滑鼠左鍵）' },
-  { title: '蓄力衝刺', text: '按住衝刺鍵到發光，再放開' },
+  { title: '蓄力衝刺', text: '按住衝刺鍵到發光再放開；手機也可以按住升降推桿往右拉出去蓄力，放開就射' },
+  { title: '側閃', text: '搖桿往左或右推，同時點一下衝刺鍵（電腦 A 或 D + F）：橫向閃開，用來騙守門員' },
   { title: '穿環得分', text: '從正面穿過對方的球門環（射門輔助會幫你對準）' },
   { title: '對上守門員', text: '守門員上場了！試試蓄力射門、側閃騙開它，或等它禁區超時' },
 ];
+/** tutorial steps: the goal step and the keeper step */
+const TUT_GOAL = 5, TUT_KEEPER = 6;
+const GANG_WINDOW = 1.5;
 const SCORE_WIN = 11, SCORE_SWITCH = 6, SCORE_T1 = 180, SCORE_T2 = 270;
 type State = 'idle' | 'countdown' | 'play' | 'goal' | 'halftime' | 'end' | 'paused';
 
@@ -118,7 +122,7 @@ export class Game {
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.renderer.setPixelRatio(localStorage.getItem('skyorb-lowq') === '1' ? 1 : Math.min(devicePixelRatio, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.input = new Input(canvas);
     this.buildWorld();
@@ -280,7 +284,7 @@ export class Game {
     this.tutShown = -1;
     this.tactic = 'balanced';
     this.foeTactic = 'balanced';
-    this.scout.learn = this.solo || setup.difficulty === 'easy' ? 0 : setup.difficulty === 'normal' ? 0.6 : 1;
+    this.scout.learn = this.solo ? 0 : setup.difficulty === 'easy' ? 0.3 : setup.difficulty === 'normal' ? 0.6 : 1;
     this.loadScout();
     this.foeTacticT = 10;
     this.holdT = 0;
@@ -375,8 +379,10 @@ export class Game {
   // ---------------------------------------------------------------- loop
   private frame = (now: number) => {
     requestAnimationFrame(this.frame);
-    const dt = Math.min(0.05, (now - this.last) / 1000);
+    const raw = (now - this.last) / 1000;
+    const dt = Math.min(0.05, raw);
     this.last = now;
+    if (this.state === 'play' && raw < 0.5) this.watchFps(raw);
     if (this.state !== 'paused') this.t += dt;
     if (this.state !== 'idle' && this.state !== 'paused') this.onFrame(dt);
     // fixed-ish substeps (<= 1/60 s) so fast drones can't tunnel through each other on slow devices
@@ -384,6 +390,28 @@ export class Game {
     for (let i = 0; i < n; i++) this.step((dt * TIME_SCALE) / n);
     this.renderer.render(this.scene, this.camera);
   };
+
+  // Auto low quality: a device that runs a match under ~30 FPS for several seconds drops to 1x resolution
+  // (a 2x tablet then draws a quarter of the pixels). Remembered on this device.
+  private lowQ = localStorage.getItem('skyorb-lowq') === '1';
+  private fpsAvg = 1 / 60;
+  private slowT = 0;
+  private watchFps(raw: number) {
+    if (this.lowQ || DEMO) return;
+    this.fpsAvg += (raw - this.fpsAvg) * 0.05;
+    this.slowT = this.fpsAvg > 1 / 30 ? this.slowT + raw : 0;
+    if (this.slowT > 5 && devicePixelRatio > 1) {
+      this.lowQ = true;
+      try { localStorage.setItem('skyorb-lowq', '1'); } catch { /* ignore */ }
+      this.applyQuality();
+      this.hud.toast('畫面有點卡，已自動切換為流暢畫質', 2.5);
+      this.onEvent('lowq', this.mt(), Math.round(1 / this.fpsAvg));
+    }
+  }
+  private applyQuality() {
+    this.renderer.setPixelRatio(this.lowQ ? 1 : Math.min(devicePixelRatio, 2));
+    this.resize();
+  }
 
   private step(dt: number) {
     const inp = this.input.read(dt);
@@ -414,21 +442,22 @@ export class Game {
     if (live) {
       this.buildPlayerControl(inp, dt);
       if (this.state === 'play' && !this.solo) this.updateFoeTactic(dt);
-      const aim = DIFFICULTY[this.setup.difficulty].aim;
+      const { aim, speed: enemyMul } = this.foeLevel();
       for (const team of [0, 1] as const) {
         const view: TeamView = {
           mates: this.teams[team], foes: this.teams[1 - team], attackSign: team === 0 ? 1 : -1,
           tactic: team === 0 && !DEMO ? this.tactic : team === 0 ? this.demoTactic : this.foeTactic,
           scout: team === 1 ? this.scout : undefined,
+          // the player's own guards always take full care not to push their striker into our ring
+          care: team === 0 && (!DEMO || params.has('care0')) ? 1 : undefined,
         };
         for (const d of this.teams[team]) {
           if (d.fallen || (d === this.controlled && !DEMO)) continue;
-          if (this.setup.format === 'tutorial' && team === 1 && this.tutStep < 5) { Object.assign(d.ai, emptyControl()); continue; }
+          if (this.setup.format === 'tutorial' && team === 1 && this.tutStep < TUT_KEEPER) { Object.assign(d.ai, emptyControl()); continue; }
           const a = team === 0 && !DEMO ? 0.85 : aim;
           if (d.role === 'striker') thinkStriker(d, view, a, dt); else thinkGuard(d, view, a, dt);
         }
       }
-      const enemyMul = DIFFICULTY[this.setup.difficulty].speed;
       for (const d of this.drones) {
         if (d.benched) continue;
         const ctl: Control = this.state === 'goal' ? this.idleCtl : d === this.controlled && !DEMO ? this.playerCtl : d.ai;
@@ -445,7 +474,7 @@ export class Game {
           if (d.controlled) { sfx.dash(); this.tutOnDash(d.power > 0); this.onEvent(d.power > 0 ? 'power' : 'dash', this.mt(), Math.round(d.powerLevel * 10) / 10); }
           if (d.power > 0) { this.stats.power[d.team]++; this.spawnFx(d.pos, d.faction.color, 2 + d.powerLevel * 2, 0.35); }
         }
-        if (d.sideStock < wasSide) { this.stats.side[d.team]++; if (d.controlled) { sfx.dash(); this.onEvent('side', this.mt()); } this.spawnFx(d.pos, 0xffffff, 1.2, 0.2); }
+        if (d.sideStock < wasSide) { this.stats.side[d.team]++; if (d.controlled) { sfx.dash(); this.tutOnSide(); this.onEvent('side', this.mt()); } this.spawnFx(d.pos, 0xffffff, 1.2, 0.2); }
         if (!ctl.hold || d.fallen || d.dashStock < wasDash) { d.charging = false; d.charge = 0; }
         d.seenBlock = d.chargeBlock;
         if (d.power > 0 && d.role === 'striker') this.guidePowerShot(d, dt);
@@ -676,6 +705,23 @@ export class Game {
     }
   }
 
+  /**
+   * Enemy skill for this moment. Easy and normal catch up a little while the player is well ahead,
+   * so a new player's 7:0 becomes a closer game without the AI ever getting harder than the next level.
+   */
+  private foeLevel() {
+    const base = DIFFICULTY[this.setup.difficulty];
+    const lead = this.solo ? 0 : this.score[0] - this.score[1];
+    if (this.setup.difficulty === 'hard' || lead < 2) return base;
+    const easy = this.setup.difficulty === 'easy';
+    const n = lead - 1;
+    return {
+      ...base,
+      speed: base.speed + Math.min(easy ? 0.08 : 0.05, (easy ? 0.025 : 0.015) * n),
+      aim: base.aim + Math.min(easy ? 0.12 : 0.08, (easy ? 0.04 : 0.025) * n),
+    };
+  }
+
   private pickTactic(lead: number): Tactic {
     if (this.setup.difficulty === 'easy') return 'balanced';
     const late = this.setup.format === 'score' ? this.phase !== 'normal' || this.elapsed > 140 : this.golden || ((this.half === 2 || this.setup.format === 'quick') && this.clock < 45);
@@ -689,6 +735,10 @@ export class Game {
     w.defend += 2 * sc.get('open') + 1.5 * sc.get('wait');
     w.attack *= 1 - 0.7 * sc.get('open');
     w.press *= 1 - 0.8 * sc.get('open');
+    // straight fly-ins: a second guard at the back, or one guard hunting their striker before it lines up
+    w.defend += 1.2 * sc.get('direct');
+    w.press += 0.8 * sc.get('direct') * (1 - sc.get('open'));
+    w.attack *= 1 - 0.5 * sc.get('direct');
     let r = Math.random() * TACTICS.reduce((a, t) => a + w[t], 0);
     for (const t of TACTICS) { r -= w[t]; if (r <= 0) return t; }
     return 'balanced';
@@ -728,6 +778,7 @@ export class Game {
   private useSkill(d: Drone, c: Control) {
     if (d.skillCd > 0) return;
     d.skillCd = d.skillCooldown;
+    if (!d.controlled) d.aiSkillWait = d.skillCooldown * 2.2 + Math.random() * 4;
     this.stats.skill[d.team]++;
     if (d.controlled) this.onEvent('skill', this.mt());
     if (d.controlled || d.team === 0) sfx.skill();
@@ -826,9 +877,9 @@ export class Game {
       if ((d.prevPos.x - gx) * s < 0 && (d.pos.x - gx) * s >= 0 && Math.hypot(d.pos.y - ARENA.goalY, d.pos.z) < ARENA.ringR) {
         this.score[team]++;
         if (this.setup.format === 'tutorial') {
-          if (team === 0 && this.tutStep >= 4) { this.setState('goal'); sfx.goal(); this.hud.banner('GOAL!', '', 1.6); this.tutPending = true; }
+          if (team === 0 && this.tutStep >= TUT_GOAL) { this.setState('goal'); sfx.goal(); this.hud.banner('GOAL!', '', 1.6); this.tutPending = true; }
           else { this.score[team]--; }
-          if (team === 0 && this.tutStep >= 4) { this.onEvent('goal', this.mt(), team, 'tut'); return; }
+          if (team === 0 && this.tutStep >= TUT_GOAL) { this.onEvent('goal', this.mt(), team, 'tut'); return; }
           continue;
         }
         const how = d.power > 0 ? 'power' : d.sinceSide < 1.2 ? 'feint' : d.dashTime > 0 ? 'dash' : 'fly';
@@ -863,7 +914,7 @@ export class Game {
     this.onEvent('tut', this.mt(), this.tutStep);
   }
 
-  /** Each step watches for the move it teaches, then moves on. Step 5 is passed by checkGoals(). */
+  /** Each step watches for the move it teaches, then moves on. The goal steps are passed by checkGoals(). */
   private tickTutorial(dt: number) {
     const me = this.teams[0][0];
     if (this.tutShown !== this.tutStep) { this.tutShown = this.tutStep; this.tutStart.copy(me.pos); this.tutShow(); }
@@ -883,7 +934,7 @@ export class Game {
       this.finish();
       return;
     }
-    if (this.tutStep === 5) {
+    if (this.tutStep === TUT_KEEPER) {
       const k = this.teams[1][1];
       k.benched = false; k.resetFull();
       k.group.visible = true; this.shadows.get(k)!.visible = true;
@@ -891,10 +942,13 @@ export class Game {
     }
   }
 
-  /** Tutorial steps 3 and 4 react to the player's dashes. */
+  /** Tutorial steps 3-5 react to the player's dashes and sidesteps. */
   private tutOnDash(power: boolean) {
     if (this.setup.format !== 'tutorial' || this.state !== 'play') return;
-    if ((this.tutStep === 2 && !power) || (this.tutStep === 3 && power) || (this.tutStep === 2 && power)) this.tutNext();
+    if (this.tutStep === 2 || (this.tutStep === 3 && power)) this.tutNext();
+  }
+  private tutOnSide() {
+    if (this.setup.format === 'tutorial' && this.state === 'play' && this.tutStep === 4) this.tutNext();
   }
 
   /** Seconds left in the current timed stage (-1 = none). */
@@ -1066,6 +1120,9 @@ export class Game {
               else { y.dashStock--; y.dashCd = Math.max(y.dashCd, 0.8); }
             }
           }
+          // 圍攻: a second (or third) attacker within a short window knocks less, so a double-team
+          // still slows the striker down but rarely drops it outright
+          toB *= this.gangMul(b, a); toA *= this.gangMul(a, b);
           b.addImbalance(toB);
           a.addImbalance(toA);
           a.ult = Math.min(100, a.ult + toB * 0.17 + toA * 0.06);
@@ -1075,6 +1132,13 @@ export class Game {
         }
       }
     }
+  }
+
+  private gangMul(victim: Drone, by: Drone) {
+    let others = 0;
+    for (const [x, t] of victim.hitLog) if (x !== by && this.t - t < GANG_WINDOW) others++;
+    victim.hitLog.set(by, this.t);
+    return others === 0 ? 1 : others === 1 ? 0.7 : 0.55;
   }
 
   private collideArena(d: Drone) {

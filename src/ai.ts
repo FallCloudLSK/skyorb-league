@@ -12,6 +12,8 @@ export interface TeamView {
   tactic: Tactic;
   /** What this side has learned about how the other side scores (defence adapts to it). */
   scout?: Scout;
+  /** Own-goal caution for guards (0..1); defaults to the difficulty aim. The player's teammates always take full care. */
+  care?: number;
 }
 
 // ---------------------------------------------------------------- scouting
@@ -25,7 +27,7 @@ export const GOAL_KIND_LABEL: Record<GoalKind, string> = {
 /**
  * Each weight is 0..1: how much the defence leans toward stopping that kind of goal.
  * It grows with every goal of that kind and slowly fades, so repeating one trick gets harder
- * while switching tricks works. `learn` scales it by difficulty (easy never adapts).
+ * while switching tricks works. `learn` scales it by difficulty (easy adapts only a little).
  */
 export class Scout {
   w: Record<GoalKind, number> = { power: 0, feint: 0, wait: 0, open: 0, direct: 0 };
@@ -194,7 +196,7 @@ export function thinkStriker(d: Drone, v: TeamView, aim: number, dt: number) {
       target.set(gx + s * 4, ARENA.goalY, 0);
       committing = true;
       const facingGoal = d.vel.x * s > 2 || d.plan === 'strike';
-      if (facingGoal && aim > 0.7 && (d.plan !== 'strike' || d.sinceSide > 0.12)) shoot();
+      if (facingGoal && aim > 0.62 && (d.plan !== 'strike' || d.sinceSide > 0.12)) shoot();
       if (d.plan === 'strike' && d.sinceSide > 0.8) d.plan = 'direct';
     }
   }
@@ -208,7 +210,7 @@ export function thinkStriker(d: Drone, v: TeamView, aim: number, dt: number) {
 /** Faction skills, used for their effect rather than on a timer. */
 function useSkillAI(d: Drone, v: TeamView, aim: number, theirKeeper: Drone | null) {
   const c = d.ai;
-  if (d.skillCd > 0 || aim < 0.6) return;
+  if (d.skillCd > 0 || aim < 0.6 || d.aiSkillWait > 0) return;
   const near = (r: number) => v.foes.filter((f) => !f.fallen && f.pos.distanceTo(d.pos) < r);
   const id = d.faction.id;
   if (id === 'hamster') c.skill = d.balance > 55 || v.mates.some((m) => !m.fallen && m !== d && m.balance > 55 && m.pos.distanceTo(d.pos) < 8);
@@ -277,7 +279,9 @@ export function thinkGuard(d: Drone, v: TeamView, aim: number, dt: number) {
   // a keeper that has been beaten by feints reads the striker faster
   d.smooth.lerp(want, 1 - Math.exp(-dt * (4 + 3 * aim) * (1 + 1.6 * k('feint'))));
   // a keeper that has been waited out steps in later, keeping crease time for the real shot
-  const threat = !foeStriker.fallen && Math.abs(foeStriker.pos.x - ownGoalX) < 18 - 7 * k('wait');
+  // a defence beaten by straight fly-ins (直線突破) reacts earlier and plugs the lane in front of the ring
+  const kd = k('direct');
+  const threat = !foeStriker.fallen && Math.abs(foeStriker.pos.x - ownGoalX) < 18 - 7 * k('wait') + 5 * kd;
 
   if (job === 'keeper' || job === 'sweeper') {
     // step out with a little crease time to spare, come back once it has refilled a bit
@@ -294,9 +298,15 @@ export function thinkGuard(d: Drone, v: TeamView, aim: number, dt: number) {
       else target.copy(spot);
     } else {
       // just outside the crease (saving crease time) or screening further out
-      const out = job === 'keeper' ? CREASE.depth + 1.4 : 6.5;
+      const out = job === 'keeper' ? CREASE.depth + 1.4 : 6.5 + 2.5 * kd;
       target.set(ownGoalX + s * out, ARENA.goalY, THREE.MathUtils.clamp(d.smooth.z * 0.6, -2.5, 2.5));
-      if (!foeStriker.fallen && foeStriker.pos.distanceTo(d.pos) < (job === 'sweeper' ? 5 : 4)) chase = foeStriker;
+      // sit on the striker's line to the ring: between it and the goal, at its height
+      if (kd > 0 && !foeStriker.fallen && job === 'sweeper') {
+        const f = THREE.MathUtils.clamp((out) / Math.max(1, Math.abs(foeStriker.pos.x - ownGoalX)), 0, 1) * kd;
+        target.y += (foeStriker.pos.y - ARENA.goalY) * f;
+        target.z = THREE.MathUtils.lerp(target.z, foeStriker.pos.z * f, kd);
+      }
+      if (!foeStriker.fallen && foeStriker.pos.distanceTo(d.pos) < (job === 'sweeper' ? 5 + 3 * kd : 4 + 1.5 * kd)) chase = foeStriker;
     }
   } else if (job === 'hunt') {
     if (!foeStriker.fallen) { chase = foeStriker; lead = d.slot === 2 ? 0.6 : 0.2; }
@@ -316,7 +326,7 @@ export function thinkGuard(d: Drone, v: TeamView, aim: number, dt: number) {
       if (keeper) chase = keeper;
     }
     // their striker is in our half: drop the escort job and hunt it
-    if (job !== 'clear' && !foeStriker.fallen && foeStriker.pos.x * s < 0) chase = foeStriker;
+    if (job !== 'clear' && !foeStriker.fallen && foeStriker.pos.x * s < 6 * kd) chase = foeStriker;
     if (!chase) target.set(0, ARENA.goalY, 0);
   }
   // anyone winding up a charge nearby is the priority: hit it before it fires
@@ -338,7 +348,7 @@ export function thinkGuard(d: Drone, v: TeamView, aim: number, dt: number) {
   }
   if (chase) target.copy(chase.pos).addScaledVector(chase.vel, lead);
   // 烏龍球: don't shove their striker through our own ring from behind; get goal-side of it instead
-  const risk = chase ? ownGoalRisk(d, chase, ownGoalX, aim) : 0;
+  const risk = chase ? ownGoalRisk(d, chase, ownGoalX, v.care ?? aim) : 0;
   if (risk > 0 && chase) {
     const og = Math.sign(ownGoalX);
     const side = d.pos.z >= chase.pos.z ? 1 : -1;
