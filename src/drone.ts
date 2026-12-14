@@ -63,6 +63,10 @@ export class Drone {
   sideCd = 0;
   dodge = 0; // sidestep window: shrugs off most knocks
   sinceSide = 99;
+  /** AI only: extra wait after a skill so the AI saves skills for the moment instead of using them on cooldown */
+  aiSkillWait = 0;
+  /** who knocked this drone recently (match time), to soften a gang-up by two or more */
+  hitLog = new Map<Drone, number>();
   creaseFuel = 5; // seconds a guard may spend in its own goal crease
   creaseLock = false; // ran out: the crease shuts it out until refilled
   plan = ''; // AI attack plan
@@ -171,6 +175,7 @@ export class Drone {
 
   resetFull() {
     this.balance = 0; this.fallen = false; this.repair = 0; this.invuln = 0;
+    this.hitLog.clear(); this.aiSkillWait = 0;
     this.dashCd = 0; this.dashTime = 0; this.skillCd = 0; this.boost = 0; this.heavy = 0;
     this.charge = 0; this.charging = false; this.power = 0; this.sideCd = 0; this.dodge = 0;
     this.dashStock = this.maxDash; this.sideStock = this.maxSide; this.recover = 0; this.chargeBlock = 0; this.jammed = 0; this.shaken = 0;
@@ -316,6 +321,7 @@ export function integrate(d: Drone, c: Control, dt: number, speedMul: number) {
   const wasPower = d.power > 0;
   d.dashTime = Math.max(0, d.dashTime - dt);
   d.skillCd = Math.max(0, d.skillCd - dt);
+  d.aiSkillWait = Math.max(0, d.aiSkillWait - dt);
   d.boost = Math.max(0, d.boost - dt);
   d.heavy = Math.max(0, d.heavy - dt);
   d.ultTime = Math.max(0, d.ultTime - dt);

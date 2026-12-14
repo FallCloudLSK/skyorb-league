@@ -1,6 +1,6 @@
 /** Shown on the menu footer and stored with every playtest record. */
-export const VERSION = '0.7.4';
-export const BUILD_DATE = '2026-12-13';
+export const VERSION = '0.7.5';
+export const BUILD_DATE = '2026-12-14';
 
 export type FactionId = 'cat' | 'bird' | 'shiba' | 'hamster';
 
@@ -75,7 +75,7 @@ export const MAX_BALANCE = 100;
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
 export const DIFFICULTY: Record<Difficulty, { label: string; speed: number; aim: number }> = {
-  easy: { label: '輕鬆', speed: 0.78, aim: 0.6 },
+  easy: { label: '輕鬆', speed: 0.84, aim: 0.66 },
   normal: { label: '普通', speed: 0.9, aim: 0.8 },
   hard: { label: '困難', speed: 1.0, aim: 1.0 },
 };
