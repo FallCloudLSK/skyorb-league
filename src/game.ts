@@ -778,7 +778,7 @@ export class Game {
   private useSkill(d: Drone, c: Control) {
     if (d.skillCd > 0) return;
     d.skillCd = d.skillCooldown;
-    if (!d.controlled) d.aiSkillWait = d.skillCooldown * 1.6 + Math.random() * 4;
+    if (!d.controlled) d.aiSkillWait = d.skillCooldown * 2.2 + Math.random() * 4;
     this.stats.skill[d.team]++;
     if (d.controlled) this.onEvent('skill', this.mt());
     if (d.controlled || d.team === 0) sfx.skill();
@@ -1138,7 +1138,7 @@ export class Game {
     let others = 0;
     for (const [x, t] of victim.hitLog) if (x !== by && this.t - t < GANG_WINDOW) others++;
     victim.hitLog.set(by, this.t);
-    return others === 0 ? 1 : others === 1 ? 0.6 : 0.45;
+    return others === 0 ? 1 : others === 1 ? 0.7 : 0.55;
   }
 
   private collideArena(d: Drone) {
