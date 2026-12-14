@@ -437,7 +437,9 @@ export class Game {
           d.charging = true;
           d.charge = Math.min(1, d.charge + dt / d.chargeTime);
         }
-        const wasDash = d.dashStock, wasSide = d.sideStock, wasBlock = d.chargeBlock;
+        // a charge broken since last step (knocks land in the collision pass, after this loop)
+        if (d.chargeBlock > d.seenBlock + 0.1) { this.stats.broken[d.team]++; if (d.controlled) { this.hud.toast('蓄力被打斷', 1.2); this.onEvent('broken', this.mt()); } }
+        const wasDash = d.dashStock, wasSide = d.sideStock;
         integrate(d, ctl, dt, d.team === 1 || DEMO ? enemyMul : d === this.controlled ? 1 : 0.92);
         if (d.dashStock < wasDash) {
           if (d.controlled) { sfx.dash(); this.tutOnDash(d.power > 0); this.onEvent(d.power > 0 ? 'power' : 'dash', this.mt(), Math.round(d.powerLevel * 10) / 10); }
@@ -445,7 +447,7 @@ export class Game {
         }
         if (d.sideStock < wasSide) { this.stats.side[d.team]++; if (d.controlled) { sfx.dash(); this.onEvent('side', this.mt()); } this.spawnFx(d.pos, 0xffffff, 1.2, 0.2); }
         if (!ctl.hold || d.fallen || d.dashStock < wasDash) { d.charging = false; d.charge = 0; }
-        if (d.chargeBlock > wasBlock + 0.1) { this.stats.broken[d.team]++; if (d.controlled) { this.hud.toast('蓄力被打斷', 1.2); this.onEvent('broken', this.mt()); } }
+        d.seenBlock = d.chargeBlock;
         if (d.power > 0 && d.role === 'striker') this.guidePowerShot(d, dt);
         this.trails.track(d);
         if (!d.fallen && ctl.skill && this.state === 'play') this.useSkill(d, ctl);

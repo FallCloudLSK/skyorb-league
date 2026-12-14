@@ -8,6 +8,8 @@ import { put, uid } from './firebase';
 import type { GameEvent, MatchSetup, Probe } from './game';
 
 const OUTBOX = 'skyorb-outbox-v1';
+/** ?demo (AI-vs-AI balance runs) never records or uploads. */
+const DEMO = new URLSearchParams(location.search).has('demo');
 const PREFS = 'skyorb-tester-v1';
 const MAX_OUTBOX = 10;
 
@@ -55,6 +57,7 @@ function newId() {
 }
 
 export function begin(setup: MatchSetup, prefs: TesterPrefs): string {
+  if (DEMO) { cur = null; return ''; }
   cur = {
     id: newId(), v: VERSION, build: BUILD_DATE, mode: setup.format, setup, started: new Date().toISOString(),
     device: device(), tester: prefs.tester, nick: prefs.nick, ev: [], sm: [],
@@ -115,6 +118,7 @@ export function feedback(matchId: string, data: Record<string, unknown>) {
 }
 
 export function player(prefs: TesterPrefs, played: number) {
+  if (DEMO) return;
   queue({ kind: 'player', id: 'me', data: { nick: prefs.nick, tester: prefs.tester, v: VERSION, played, device: device() } });
 }
 
@@ -130,7 +134,7 @@ async function gzip64(text: string): Promise<{ enc: string; blob: string }> {
 let flushing = false;
 /** Uploads whatever is waiting. Safe to call often; does nothing when uploads are off. */
 export async function flush(prefs?: TesterPrefs) {
-  if (flushing || (prefs && !prefs.upload) || !loadPrefsQuiet().upload) return;
+  if (DEMO || flushing || (prefs && !prefs.upload) || !loadPrefsQuiet().upload) return;
   flushing = true;
   try {
     for (const p of readOutbox()) {
